@@ -7,6 +7,28 @@ The API is the HTTP entry point to the shared Cap sut rendering engine.
 ### Health
 `GET /health`
 
+### Text-to-image job submission
+`POST /v1/ai/images`
+
+Request:
+```json
+{
+  "prompt": "A cinematic landscape at sunrise",
+  "negative_prompt": "blurry, low quality",
+  "width": 512,
+  "height": 512,
+  "seed": 42
+}
+```
+
+The API builds a server-owned, fixed ComfyUI workflow; callers cannot submit arbitrary node graphs. It validates prompt length and dimensions, checks the configured checkpoint against ComfyUI's installed checkpoint list, and submits to ComfyUI's `/prompt` queue. A successful response means **queued**, not generated.
+
+Required private server configuration:
+- `CAPSUT_AI_API_TOKEN` — Bearer token, at least 32 characters. Never put it in browser code.
+- `CAPSUT_COMFYUI_CHECKPOINT` — exact installed checkpoint filename. Set this only after reviewing and approving the model's license and provenance.
+
+The endpoint remains locked when the server token or approved checkpoint is not configured. The standard checkpoint/KSampler workflow is intended for compatible SD/SDXL-style checkpoints; other model families need separately reviewed workflow templates. No paid fallback is available.
+
 ### Render
 `POST /v1/renders`
 
