@@ -29,6 +29,12 @@ Required private server configuration:
 
 The endpoint remains locked when the server token or approved checkpoint is not configured. The standard checkpoint/KSampler workflow is intended for compatible SD/SDXL-style checkpoints; other model families need separately reviewed workflow templates. No paid fallback is available.
 
+### AI job status and image retrieval
+- `GET /v1/ai/jobs/{job_id}` — authenticated ComfyUI queue/history status and generated image metadata.
+- `GET /v1/ai/jobs/{job_id}/images/{index}` — authenticated image download. Only ComfyUI output images with safe filenames and supported image MIME types are served; each response is limited to 20 MiB.
+
+Both routes require the same server-side Bearer token. The API reads job state from ComfyUI history/queue; the job ID returned by `POST /v1/ai/images` is the ComfyUI prompt ID.
+
 ### Render
 `POST /v1/renders`
 
