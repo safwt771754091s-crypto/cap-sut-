@@ -48,6 +48,9 @@ jobs:
             sleep 1
           done
           python3 -c 'import json; d=json.load(open("/tmp/capsut-ai-health.json")); assert d["runtime"] == "none"; assert d["status"] == "disabled"; assert d["available"] is False; print("Disabled runtime health validated")'
+          code="$(curl -sS -o /tmp/capsut-ai-locked.json -w '%{http_code}' -X POST http://127.0.0.1:8787/v1/ai/images -H 'Content-Type: application/json' --data '{"prompt":"A test image"}')"
+          test "$code" = "503"
+          python3 -c 'import json; d=json.load(open("/tmp/capsut-ai-locked.json")); assert d["ok"] is False; assert "locked" in d["error"]; print("AI generation locked without server token")'
           kill "$(cat /tmp/capsut-api.pid)" || true
           CAPSUT_API_PORT=8788 CAPSUT_AI_RUNTIME=comfyui COMFYUI_BASE_URL=http://127.0.0.1:1 cargo run -p capsut-api > /tmp/capsut-api-offline.log 2>&1 &
           echo $! > /tmp/capsut-api-offline.pid
