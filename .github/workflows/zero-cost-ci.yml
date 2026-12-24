@@ -26,3 +26,26 @@ jobs:
         run: |
           ! grep -Eq 'FAL_KEY|GOLPO_API_KEY|CAPSUT_GENERATION_TOKEN|/v1/generate/(image|video)|/v1/auth/' apps/web/src/ai-creation.js
           grep -q 'محرك التوليد المفتوح المصدر' apps/web/src/ai-creation.js
+
+  rust-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test workspace and private AI runtime adapter
+        run: cargo test --workspace
+      - name: Verify API reports AI runtime unavailable when disabled
+        env:
+          CAPSUT_API_PORT: "8787"
+          CAPSUT_AI_RUNTIME: disabled
+        run: |
+          cargo run -p capsut-api > /tmp/capsut-api.log 2>&1 &
+          echo $! > /tmp/capsut-api.pid
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8787/v1/ai/runtime/health > /tmp/capsut-ai-health.json; then
+              break
+            fi
+            sleep 1
+          done
+          python3 -c 'import json; d=json.load(open("/tmp/capsut-ai-health.json")); assert d["runtime"] == "none"; assert d["status"] == "disabled"; assert d["available"] is False; print("Disabled runtime health validated")'
+          kill "$(cat /tmp/capsut-api.pid)" || true
