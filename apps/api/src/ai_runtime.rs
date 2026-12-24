@@ -361,8 +361,11 @@ impl AiRuntime {
 
 
 fn model_license_approved() -> bool {
-    std::env::var("CAPSUT_MODEL_LICENSE_APPROVED")
-        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("true"))
+    license_approval_from_value(std::env::var("CAPSUT_MODEL_LICENSE_APPROVED").ok().as_deref())
+}
+
+fn license_approval_from_value(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
 }
 
 fn valid_prompt_id(value: &str) -> bool {
@@ -503,9 +506,20 @@ fn is_private_runtime_ip(address: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_text_to_image_workflow, extract_image_outputs, is_private_runtime_ip, queue_contains_job, valid_prompt_id, validate_private_runtime_url, RuntimeError, TextToImageRequest};
+    use super::{build_text_to_image_workflow, extract_image_outputs, is_private_runtime_ip, license_approval_from_value, queue_contains_job, valid_prompt_id, validate_private_runtime_url, RuntimeError, TextToImageRequest};
     use std::net::IpAddr;
 
+
+
+    #[test]
+    fn model_license_requires_explicit_true_approval() {
+        assert!(!license_approval_from_value(None));
+        assert!(!license_approval_from_value(Some("")));
+        assert!(!license_approval_from_value(Some("false")));
+        assert!(!license_approval_from_value(Some("yes")));
+        assert!(license_approval_from_value(Some("true")));
+        assert!(license_approval_from_value(Some(" TRUE ")));
+    }
 
     #[test]
     fn validates_comfyui_prompt_ids() {
