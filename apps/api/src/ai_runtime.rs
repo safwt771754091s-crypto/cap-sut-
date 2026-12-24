@@ -440,8 +440,44 @@ fn is_private_runtime_ip(address: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_text_to_image_workflow, is_private_runtime_ip, validate_private_runtime_url, RuntimeError, TextToImageRequest};
+    use super::{build_text_to_image_workflow, extract_image_outputs, is_private_runtime_ip, queue_contains_job, valid_prompt_id, validate_private_runtime_url, RuntimeError, TextToImageRequest};
     use std::net::IpAddr;
+
+
+    #[test]
+    fn validates_comfyui_prompt_ids() {
+        assert!(valid_prompt_id("123e4567-e89b-12d3-a456-426614174000"));
+        assert!(!valid_prompt_id("../history/123"));
+        assert!(!valid_prompt_id("not-a-uuid"));
+    }
+
+    #[test]
+    fn locates_jobs_in_comfyui_queue_tuples() {
+        let queue = serde_json::json!({
+            "queue_pending": [[1, "123e4567-e89b-12d3-a456-426614174000", {}, [], {}]]
+        });
+        assert!(queue_contains_job(
+            queue.get("queue_pending"),
+            "123e4567-e89b-12d3-a456-426614174000"
+        ));
+        assert!(!queue_contains_job(queue.get("queue_running"), "123e4567-e89b-12d3-a456-426614174000"));
+    }
+
+    #[test]
+    fn extracts_only_comfyui_output_images() {
+        let outputs = serde_json::json!({
+            "9": {
+                "images": [
+                    {"filename": "capsut_00001.png", "subfolder": "", "type": "output"},
+                    {"filename": "preview.png", "subfolder": "", "type": "temp"}
+                ]
+            }
+        });
+        let images = extract_image_outputs(Some(&outputs));
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].filename, "capsut_00001.png");
+        assert_eq!(images[0].index, 0);
+    }
 
     #[test]
     fn validates_text_to_image_prompt_and_dimensions() {
