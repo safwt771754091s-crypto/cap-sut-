@@ -293,6 +293,36 @@ mod tests {
     use std::net::IpAddr;
 
     #[test]
+    fn validates_text_to_image_prompt_and_dimensions() {
+        let valid = TextToImageRequest {
+            prompt: "A quiet mountain village at sunrise".into(),
+            negative_prompt: None,
+            width: Some(768),
+            height: Some(512),
+            seed: Some(42),
+        };
+        assert!(valid.validate().is_ok());
+        let empty = TextToImageRequest { prompt: " ".into(), ..valid.clone() };
+        assert!(matches!(empty.validate(), Err(RuntimeError::InvalidInput(_))));
+        let invalid_dimensions = TextToImageRequest { width: Some(513), ..valid.clone() };
+        assert!(matches!(invalid_dimensions.validate(), Err(RuntimeError::InvalidInput(_))));
+        let oversized = TextToImageRequest { prompt: "x".repeat(4001), ..valid };
+        assert!(matches!(oversized.validate(), Err(RuntimeError::InvalidInput(_))));
+    }
+
+    #[test]
+    fn builds_only_the_server_owned_standard_image_workflow() {
+        let workflow = build_text_to_image_workflow("blue house", "blur", 512, 512, 7, "approved.safetensors");
+        assert_eq!(workflow["4"]["class_type"], "CheckpointLoaderSimple");
+        assert_eq!(workflow["4"]["inputs"]["ckpt_name"], "approved.safetensors");
+        assert_eq!(workflow["6"]["inputs"]["text"], "blue house");
+        assert_eq!(workflow["7"]["inputs"]["text"], "blur");
+        assert_eq!(workflow["5"]["inputs"]["width"], 512);
+        assert_eq!(workflow["9"]["class_type"], "SaveImage");
+        assert_eq!(workflow.as_object().unwrap().len(), 7);
+    }
+
+    #[test]
     fn accepts_local_and_private_runtime_addresses() {
         assert!(validate_private_runtime_url("http://127.0.0.1:8188").is_ok());
         assert!(validate_private_runtime_url("http://localhost:8188/").is_ok());
