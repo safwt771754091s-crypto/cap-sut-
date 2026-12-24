@@ -1,0 +1,35 @@
+{
+  "schema_version": "capsut.model-registry.v1",
+  "policy": {
+    "default_status": "review_required",
+    "auto_download": false,
+    "auto_install": false,
+    "auto_enable": false,
+    "require_owner_license_attestation": true,
+    "paid_inference_fallback": false
+  },
+  "candidates": [
+    {
+      "id": "stabilityai-sdxl-base-1.0",
+      "display_name": "Stable Diffusion XL Base 1.0",
+      "publisher": "Stability AI",
+      "task": "text-to-image",
+      "architecture": "SDXL",
+      "upstream_repository": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
+      "model_card": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
+      "license_id": "openrail++",
+      "license_name_from_model_card": "CreativeML Open RAIL++-M License",
+      "license_review_status": "review_required",
+      "distribution_format": "diffusers_pipeline",
+      "comfyui_checkpoint_ready": false,
+      "installation_status": "not_installed",
+      "generation_enabled": false,
+      "notes": [
+        "The upstream model card identifies this as a text-to-image model and lists CreativeML Open RAIL++-M.",
+        "The upstream repository is a Diffusers pipeline; it is not assumed to be a ready-to-use single ComfyUI checkpoint.",
+        "Before use, review the complete license and acceptable-use restrictions, verify the exact downloadable files and provenance, and choose a compatible ComfyUI distribution or conversion path.",
+        "No weights are downloaded, converted, or installed by Cap sut automatically."
+      ]
+    }
+  ]
+}
