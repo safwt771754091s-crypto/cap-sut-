@@ -49,3 +49,14 @@ jobs:
           done
           python3 -c 'import json; d=json.load(open("/tmp/capsut-ai-health.json")); assert d["runtime"] == "none"; assert d["status"] == "disabled"; assert d["available"] is False; print("Disabled runtime health validated")'
           kill "$(cat /tmp/capsut-api.pid)" || true
+          CAPSUT_API_PORT=8788 CAPSUT_AI_RUNTIME=comfyui COMFYUI_BASE_URL=http://127.0.0.1:1 cargo run -p capsut-api > /tmp/capsut-api-offline.log 2>&1 &
+          echo $! > /tmp/capsut-api-offline.pid
+          for i in {1..30}; do
+            code="$(curl -sS -o /tmp/capsut-ai-offline.json -w '%{http_code}' http://127.0.0.1:8788/v1/ai/runtime/health || true)"
+            if [ "$code" = "503" ]; then
+              break
+            fi
+            sleep 1
+          done
+          python3 -c 'import json; d=json.load(open("/tmp/capsut-ai-offline.json")); assert d["runtime"] == "comfyui"; assert d["status"] == "offline"; assert d["available"] is False; assert "paid fallback" in d["message"]; print("Offline ComfyUI/no-paid-fallback behavior validated")'
+          kill "$(cat /tmp/capsut-api-offline.pid)" || true
