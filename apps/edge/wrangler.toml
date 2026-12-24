@@ -11,7 +11,7 @@ migrations_dir = "migrations"
 [vars]
 ALLOWED_ORIGINS = "https://safwt771754091s-crypto.github.io"
 SESSION_TTL_SECONDS = "2592000"
-FAL_VIDEO_MODEL = "fal-ai/wan/v2.7/text-to-video"
+WORKERS_AI_ENABLED = "false"
 
 [ai]
 binding = "AI"
