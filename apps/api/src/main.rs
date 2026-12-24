@@ -136,6 +136,16 @@ async fn health() -> Json<HealthResponse> {
     Json(HealthResponse { ok: true, service: "capsut-api" })
 }
 
+async fn ai_runtime_health(State(state): State<Arc<AppState>>) -> (StatusCode, Json<RuntimeHealth>) {
+    let health = state.ai_runtime.health().await;
+    let status = if health.available || health.status == "disabled" {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (status, Json(health))
+}
+
 async fn upload_asset(
     State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
