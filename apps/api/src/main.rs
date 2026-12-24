@@ -88,7 +88,7 @@ async fn main() {
     tokio::fs::create_dir_all(&asset_dir).await.expect("create asset dir");
 
     let ai_runtime = AiRuntime::from_env().expect("invalid AI runtime configuration");
-    let ai_api_token = std::env::var("CAPSUT_AI_API_TOKEN").ok();
+    let ai_api_token = std::env::var("CAPSUT_AI_API_TOKEN").ok().filter(|token| !token.trim().is_empty());
     if ai_api_token.as_ref().is_some_and(|token| token.len() < 32) {
         panic!("CAPSUT_AI_API_TOKEN must contain at least 32 characters");
     }
