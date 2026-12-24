@@ -5,6 +5,9 @@ use axum::{
     routing::{get, post},
     Router,
 };
+mod ai_runtime;
+
+use ai_runtime::{AiRuntime, RuntimeHealth};
 use capsut_core::Project;
 use capsut_render::{build_render_plan, execute_render, RenderRequest};
 use serde::{Deserialize, Serialize};
@@ -21,6 +24,7 @@ struct AppState {
     ffmpeg_bin: String,
     output_dir: PathBuf,
     asset_dir: PathBuf,
+    ai_runtime: AiRuntime,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,12 +78,14 @@ async fn main() {
     tokio::fs::create_dir_all(&output_dir).await.expect("create output dir");
     tokio::fs::create_dir_all(&asset_dir).await.expect("create asset dir");
 
-    let state = Arc::new(AppState { ffmpeg_bin, output_dir, asset_dir });
+    let ai_runtime = AiRuntime::from_env().expect("invalid AI runtime configuration");
+    let state = Arc::new(AppState { ffmpeg_bin, output_dir, asset_dir, ai_runtime });
     let allowed_origins = parse_allowed_origins(std::env::var("CAPSUT_CORS_ALLOWED_ORIGINS").ok().as_deref())
         .expect("CAPSUT_CORS_ALLOWED_ORIGINS must contain valid exact origins");
 
     let app = Router::new()
         .route("/health", get(health))
+        .route("/v1/ai/runtime/health", get(ai_runtime_health))
         .route("/v1/assets", post(upload_asset))
         .route("/v1/renders", post(create_render))
         .route("/v1/renders/{job_id}/download", get(download_render))
