@@ -77,7 +77,7 @@ impl AiRuntime {
                         available: true,
                         message: "ComfyUI is reachable on the configured private network.",
                         details: None,
-                    }
+                    },
                     Ok(response) => unavailable("unavailable", if response.status().is_server_error() {
                         "ComfyUI returned a server error."
                     } else {
