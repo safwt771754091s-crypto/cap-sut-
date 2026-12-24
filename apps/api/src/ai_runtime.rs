@@ -70,18 +70,13 @@ impl AiRuntime {
                 };
 
                 match client.get(endpoint).send().await {
-                    Ok(response) if response.status().is_success() => {
-                        match response.json::<Value>().await {
-                            Ok(details) => RuntimeHealth {
-                                ok: true,
-                                runtime: "comfyui",
-                                status: "online",
-                                available: true,
-                                message: "ComfyUI is reachable on the configured private network.",
-                                details: Some(details),
-                            },
-                            Err(_) => unavailable("invalid_response", "ComfyUI responded, but its health response was not valid JSON."),
-                        }
+                    Ok(response) if response.status().is_success() => RuntimeHealth {
+                        ok: true,
+                        runtime: "comfyui",
+                        status: "online",
+                        available: true,
+                        message: "ComfyUI is reachable on the configured private network.",
+                        details: None,
                     }
                     Ok(response) => unavailable("unavailable", if response.status().is_server_error() {
                         "ComfyUI returned a server error."
