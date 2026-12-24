@@ -65,6 +65,17 @@ pub struct AiJobStatus {
     pub images: Vec<AiImageOutput>,
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AiModelCatalog {
+    pub runtime: &'static str,
+    pub runtime_status: &'static str,
+    pub installed_checkpoints: Vec<String>,
+    pub selected_checkpoint: Option<String>,
+    pub license_review_approved: bool,
+    pub generation_enabled: bool,
+}
+
 #[derive(Clone)]
 pub struct AiRuntime {
     mode: RuntimeMode,
@@ -113,8 +124,54 @@ impl AiRuntime {
     }
 
 
+
+    pub async fn model_catalog(&self) -> Result<AiModelCatalog, RuntimeError> {
+        let approved = model_license_approved();
+        let configured = std::env::var("CAPSUT_COMFYUI_CHECKPOINT")
+            .ok()
+            .filter(|name| !name.trim().is_empty() && !name.contains('/') && !name.contains('\\'));
+        match &self.mode {
+            RuntimeMode::Disabled => Ok(AiModelCatalog {
+                runtime: "none",
+                runtime_status: "disabled",
+                installed_checkpoints: Vec::new(),
+                selected_checkpoint: configured,
+                license_review_approved: approved,
+                generation_enabled: false,
+            }),
+            RuntimeMode::ComfyUi { base_url, client } => {
+                let node_info_url = base_url.join("object_info/CheckpointLoaderSimple")
+                    .map_err(|_| RuntimeError::Unavailable("The configured ComfyUI endpoint is invalid."))?;
+                let node_info = client.get(node_info_url).send().await
+                    .map_err(|_| RuntimeError::Unavailable("ComfyUI is not reachable."))?
+                    .error_for_status()
+                    .map_err(|_| RuntimeError::Unavailable("ComfyUI could not provide its installed checkpoint list."))?
+                    .json::<Value>().await
+                    .map_err(|_| RuntimeError::Unavailable("ComfyUI returned invalid node metadata."))?;
+                let installed = node_info.pointer("/CheckpointLoaderSimple/input/required/ckpt_name/0")
+                    .and_then(Value::as_array)
+                    .ok_or(RuntimeError::Unavailable("ComfyUI does not expose the standard checkpoint loader node."))?;
+                let installed_checkpoints = installed.iter().filter_map(Value::as_str)
+                    .map(str::to_string).collect::<Vec<_>>();
+                let selected_checkpoint = configured.filter(|name| installed_checkpoints.iter().any(|item| item == name));
+                let generation_enabled = approved && selected_checkpoint.is_some();
+                Ok(AiModelCatalog {
+                    runtime: "comfyui",
+                    runtime_status: "online",
+                    installed_checkpoints,
+                    selected_checkpoint,
+                    license_review_approved: approved,
+                    generation_enabled,
+                })
+            }
+        }
+    }
+
     pub async fn submit_text_to_image(&self, request: &TextToImageRequest) -> Result<String, RuntimeError> {
         request.validate()?;
+        if !model_license_approved() {
+            return Err(RuntimeError::ModelNotConfigured);
+        }
         let (base_url, client) = match &self.mode {
             RuntimeMode::Disabled => return Err(RuntimeError::Unavailable("AI generation is disabled; no runtime is connected.")),
             RuntimeMode::ComfyUi { base_url, client } => (base_url, client),
@@ -302,6 +359,11 @@ impl AiRuntime {
 }
 
 
+
+fn model_license_approved() -> bool {
+    std::env::var("CAPSUT_MODEL_LICENSE_APPROVED")
+        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("true"))
+}
 
 fn valid_prompt_id(value: &str) -> bool {
     value.len() == 36
