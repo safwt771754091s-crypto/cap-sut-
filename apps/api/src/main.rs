@@ -249,7 +249,7 @@ async fn download_ai_image(
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, mime_type)
         .header(CONTENT_LENGTH, bytes.len())
-        .header(CONTENT_DISPOSITION, format!("attachment; filename=\\"capsut-image-{index}\\""))
+        .header(CONTENT_DISPOSITION, format!("attachment; filename=capsut-image-{index}"))
         .body(axum::body::Body::from(bytes))
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse {
             ok: false,
