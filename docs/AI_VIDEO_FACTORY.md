@@ -1,25 +1,49 @@
-# Cap sut AI Video Factory — Prompt catalog integration
+# Cap sut AI Video Factory
 
-## What is connected
+The AI Video Factory must produce a normal editable Cap sut project that uses the same Project/Timeline model as the manual editor.
 
-The web editor adds an **AI Video Factory** panel that loads the public catalog JSON from:
+## Non-negotiable zero-cost policy
 
-- Repository: https://github.com/safwt771754091s-crypto/awesome-opus5-5-videos
-- Catalog source: https://raw.githubusercontent.com/safwt771754091s-crypto/awesome-opus5-5-videos/main/data/videos.json
+- No purchased credits, tokens, coins, subscriptions, or per-generation charges.
+- No paid-provider API key or payment card may be required from a user.
+- No paid-provider fallback and no automatic paid compute.
+- The default generation path uses open-source software and open-weight models through a ComfyUI-compatible runtime.
+- Generation jobs are accepted only when a genuinely free runtime is available.
+- When free compute is unavailable, return a clear unavailable/queued state; never ask the user to pay.
+- The editor, project save/open, and FFmpeg export remain usable without AI credentials.
 
-The catalog is fetched on demand; it is not copied into the Cap sut repository. Users can search by prompt text, author, category, and technique, review the original source link, choose a prompt as a brief, copy it, or download a JSON brief with provenance metadata.
+See [NO_PAID_AI_POLICY.md](./NO_PAID_AI_POLICY.md) for implementation and release gates.
 
-## Safety and licensing
+## Pipeline
 
-- Treat every imported prompt as untrusted user content. The UI renders prompts as text and never executes prompt contents as JavaScript, shell commands, or API instructions.
-- Never copy API keys or secrets mentioned in a prompt. Provider credentials belong on the server, never in browser code.
-- The source repository's MIT license does not automatically license third-party videos, images, music, logos, or referenced source material. Preserve attribution and check rights before commercial use.
-- Prompt selection is a brief-preparation feature. It does **not** claim to generate AI footage by itself.
+Brief -> script/storyboard -> generated or user-supplied assets -> voice/captions -> editable project/timeline -> validation -> shared renderer.
 
-## Architecture boundary
+Provider adapters must be provider-neutral and must record model name, model version, license, source, seed (when available), and asset provenance.
 
-Cap sut's Project/Timeline schema and shared renderer remain authoritative. The next production milestone is a server-side provider adapter that converts a reviewed brief into a validated, editable Cap sut project, followed by render-job status, storage, authentication, quota controls, and end-to-end tests.
+## Runtime boundary
 
-## Publish plan
+The first AI runtime target is ComfyUI with open-weight image/video workflows. The runtime may be:
+- a user-owned local machine;
+- a genuinely free notebook/runtime allocation, only while available and permitted by its terms.
 
-The GitHub Pages workflow publishes the static editor and prompt catalog panel. The Rust API/render service must be deployed separately. Do not expose the current render API publicly until authentication, upload quotas, storage policy, and strict asset-path validation are implemented; its current permissive CORS and filesystem-based media handling are development-grade.
+A free notebook is not a durable production server. Sessions can expire and GPU allocations can be unavailable. The UI must check runtime availability and report the limitation without silently switching to paid compute.
+
+## Security
+
+- Never place runtime secrets in browser code, local storage, or project files.
+- Treat prompts and imported workflows as untrusted input.
+- Restrict workflow nodes and filesystem paths to an explicit allowlist.
+- Validate output MIME type, size, duration, frame dimensions, and metadata before importing.
+- Keep generated asset URLs private until access controls are implemented.
+
+## Legacy paid-provider adapters
+
+The previous Golpo and FAL integrations are not approved for the default Cap sut product path because they can require paid API plans or per-generation billing. They must remain disabled and must not be called by the editor. Do not deploy their services as the default AI backend.
+
+## Release gates
+
+- Tests prove no credit/token/payment UI is present.
+- Tests prove no Golpo, FAL, or other paid provider is called by default.
+- Tests prove no generation is submitted when the free runtime is unavailable.
+- Tests prove editor and FFmpeg export work without AI provider credentials.
+- No paid GPU resource is provisioned by deployment automation.
