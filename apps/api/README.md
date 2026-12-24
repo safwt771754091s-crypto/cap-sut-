@@ -7,6 +7,9 @@ The API is the HTTP entry point to the shared Cap sut rendering engine.
 ### Health
 `GET /health`
 
+### Curated model registry
+The reviewed candidate list lives in `docs/ai-models/registry.json`. Its initial SDXL Base 1.0 entry is marked `review_required`, `diffusers_pipeline`, and `comfyui_checkpoint_ready: false`. It is a research candidate only: the upstream model card lists CreativeML Open RAIL++-M, but Cap sut does not treat that as blanket permission or assume the upstream files are a ComfyUI checkpoint. No model is downloaded or enabled automatically.
+
 ### Runtime and model inventory
 - `GET /v1/ai/runtime/health` — reports whether the configured ComfyUI runtime is reachable.
 - `GET /v1/ai/models` — lists installed ComfyUI checkpoints, the configured selection, and whether explicit model-license approval has been recorded. It never downloads or installs a model.
