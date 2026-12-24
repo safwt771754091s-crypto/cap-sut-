@@ -1,7 +1,5 @@
 const root = document.querySelector("#app");
 let mode = "image";
-let busy = false;
-let resultUrl = "";
 
 function addAIStudioButton() {
   const topbar = root?.querySelector(".topbar");
@@ -16,8 +14,6 @@ function addAIStudioButton() {
 
 function openAIStudio() {
   document.querySelector("#ai-studio-panel")?.remove();
-  if (resultUrl) URL.revokeObjectURL(resultUrl);
-  resultUrl = "";
   const panel = document.createElement("div");
   panel.id = "ai-studio-panel";
   panel.dir = "rtl";
@@ -38,15 +34,6 @@ function openAIStudio() {
   panel.querySelectorAll("[data-mode]").forEach(button => button.addEventListener("click", () => setMode(button.dataset.mode)));
   panel.querySelector("#ai-studio-generate").addEventListener("click", generate);
   setMode("image");
-}
-
-function apiBase() {
-  const value = document.querySelector("#ai-studio-endpoint")?.value.trim().replace(/\/$/, "");
-  if (!value) throw new Error("أدخل رابط خادم API أولًا.");
-  const url = new URL(value);
-  if (url.protocol !== "https:" && !["localhost","127.0.0.1"].includes(url.hostname)) throw new Error("يجب أن يستخدم الخادم اتصال HTTPS.");
-  localStorage.setItem("capsut.aiApiUrl", value);
-  return value;
 }
 
 function setStatus(message) {
@@ -72,126 +59,10 @@ function setMode(next) {
   setStatus("وضع مجاني فقط. محرك التوليد المفتوح المصدر غير متصل بعد؛ لن يتم إرسال طلب إلى FAL أو Golpo أو أي مزود مدفوع.");
 }
 
-async function authenticate(action) {
-  let base;
-  try { base = apiBase(); } catch (error) { return setStatus(error.message); }
-  const email = document.querySelector("#ai-studio-email").value.trim();
-  const password = document.querySelector("#ai-studio-password").value;
-  if (!email || !password) return setStatus("أدخل البريد الإلكتروني وكلمة المرور.");
-  const button = document.querySelector(action === "login" ? "#ai-studio-login" : "#ai-studio-register");
-  button.disabled = true;
-  setStatus(action === "login" ? "جارٍ تسجيل الدخول…" : "جارٍ إنشاء الحساب…");
-  try {
-    const response = await fetch(base + "/v1/auth/" + action, {
-      method:"POST", credentials:"include",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({email,password})
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || ("HTTP " + response.status));
-    document.querySelector("#ai-studio-account").textContent = "تم الدخول: " + body.user.email;
-    setStatus(action === "register" ? "تم إنشاء الحساب وتفعيله فورًا. يمكنك الآن إنشاء الصور." : "تم تسجيل الدخول. يمكنك الآن إنشاء الصور.");
-  } catch (error) {
-    setStatus("تعذر تسجيل الدخول: " + error.message + ". تحقق من رابط الخادم وإعداد CORS.");
-  } finally { button.disabled = false; }
-}
-
 function generate() {
   const prompt = document.querySelector("#ai-studio-prompt")?.value.trim() || "";
   if (prompt.length < 3) return setStatus("اكتب وصفًا واضحًا أولًا.");
   setStatus("التوليد المجاني غير متاح بعد لأن محرك ComfyUI المفتوح المصدر لم يُربط. لم يتم إرسال أي طلب ولن تُخصم أي رسوم.");
-}
-
-async function fetchGeneratedAsset(asset) {
-  const base = apiBase();
-  const response = await fetch(base + "/v1/assets/" + encodeURIComponent(asset.id), {credentials:"include"});
-  if (!response.ok) throw new Error("تعذر تنزيل الملف من مكتبتك.");
-  const blob = await response.blob();
-  return new File([blob],asset.original_name || ("capsut-asset-" + asset.id),{type:asset.mime_type || blob.type || "application/octet-stream"});
-}
-
-async function loadGeneratedAssets() {
-  const list = document.querySelector("#ai-studio-assets");
-  if (!list) return;
-  list.textContent = "جارٍ تحميل الأصول المحفوظة…";
-  try {
-    const base = apiBase();
-    const response = await fetch(base + "/v1/assets",{credentials:"include"});
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || ("HTTP " + response.status));
-    const assets = Array.isArray(body.assets) ? body.assets : [];
-    list.replaceChildren();
-    if (!assets.length) { list.textContent = "لا توجد ملفات محفوظة في مكتبتك حتى الآن."; return; }
-    for (const asset of assets) {
-      const row = document.createElement("div");
-      row.className = "ai-studio-asset-row";
-      const details = document.createElement("span");
-      details.textContent = (asset.original_name || "ملف") + " · " + Math.max(1,Math.round((asset.size_bytes || 0)/1024)) + " KB";
-      row.append(details);
-      if ((asset.mime_type || "").startsWith("video/")) {
-        const preview = document.createElement("button");
-        preview.type = "button"; preview.textContent = "معاينة";
-        preview.addEventListener("click",async () => {
-          try {
-            const file = await fetchGeneratedAsset(asset);
-            const url = URL.createObjectURL(file);
-            const video = document.createElement("video");
-            video.controls = true; video.playsInline = true; video.src = url;
-            video.style.maxWidth = "100%"; video.style.maxHeight = "240px";
-            list.querySelector(".ai-studio-library-preview")?.remove();
-            const holder = document.createElement("div"); holder.className = "ai-studio-library-preview"; holder.append(video);
-            row.after(holder);
-          } catch (error) { setStatus(error.message); }
-        });
-        row.append(preview);
-        const add = document.createElement("button");
-        add.type = "button"; add.textContent = "إضافة للمحرر";
-        add.addEventListener("click",async () => {
-          add.disabled = true;
-          try {
-            const file = await fetchGeneratedAsset(asset);
-            window.dispatchEvent(new CustomEvent("capsut:import-generated-video",{detail:{file}}));
-            setStatus("تم إرسال الملف من مكتبتك إلى المحرر.");
-          } catch (error) { setStatus(error.message); }
-          finally { add.disabled = false; }
-        });
-        row.append(add);
-      } else {
-        const download = document.createElement("button");
-        download.type = "button"; download.textContent = "تنزيل";
-        download.addEventListener("click",async () => {
-          download.disabled = true;
-          try {
-            const file = await fetchGeneratedAsset(asset);
-            const url = URL.createObjectURL(file);
-            const link = document.createElement("a");
-            link.href = url; link.download = file.name; link.click();
-            setTimeout(() => URL.revokeObjectURL(url),1000);
-          } catch (error) { setStatus(error.message); }
-          finally { download.disabled = false; }
-        });
-        row.append(download);
-        if ((asset.mime_type || "").startsWith("image/")) {
-          const preview = document.createElement("button");
-          preview.type = "button"; preview.textContent = "معاينة";
-          preview.addEventListener("click",async () => {
-            try {
-              const file = await fetchGeneratedAsset(asset);
-              const url = URL.createObjectURL(file);
-              const img = document.createElement("img");
-              img.src = url; img.alt = asset.original_name || "صورة مولدة";
-              img.style.maxWidth = "100%"; img.style.maxHeight = "240px";
-              list.querySelector(".ai-studio-library-preview")?.remove();
-              const holder = document.createElement("div"); holder.className = "ai-studio-library-preview"; holder.append(img);
-              row.after(holder);
-            } catch (error) { setStatus(error.message); }
-          });
-          row.append(preview);
-        }
-      }
-      list.append(row);
-    }
-  } catch (error) { list.textContent = "تعذر تحميل المكتبة: " + error.message; }
 }
 
 function generateVideo() {
