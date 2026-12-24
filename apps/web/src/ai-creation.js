@@ -24,7 +24,7 @@ function openAIStudio() {
       <div class="ai-studio-tabs"><button data-mode="image" class="active">نص ← صورة</button><button data-mode="video">نص ← فيديو</button></div>
       <label class="ai-studio-field" id="ai-studio-prompt-label"><span id="ai-studio-prompt-title">اكتب وصف الصورة</span><textarea id="ai-studio-prompt" rows="5" maxlength="1200" placeholder="مثال: مشهد سينمائي لمدينة صنعاء القديمة وقت الغروب، إضاءة ذهبية وتفاصيل واقعية…"></textarea></label>
       <label class="ai-studio-field">جودة الصورة<select id="ai-studio-quality"><option value="4">سريعة — 4 خطوات</option><option value="8">أعلى جودة — 8 خطوات</option></select></label>
-      <div class="ai-studio-status" id="ai-studio-status">لا يلزم رابط API أو تسجيل مدفوع. محرك التوليد المجاني قيد التجهيز.</div>
+      <div class="ai-studio-status" id="ai-studio-status" role="status" aria-live="polite">جارٍ فحص اتصال محرك الذكاء الاصطناعي…</div><div class="ai-studio-models" id="ai-studio-models"></div>
       <div id="ai-studio-result" class="ai-studio-result"></div>
       <footer class="ai-studio-actions"><button id="ai-studio-generate" class="primary">إنشاء الصورة</button></footer>
     </section>`;
@@ -34,6 +34,44 @@ function openAIStudio() {
   panel.querySelectorAll("[data-mode]").forEach(button => button.addEventListener("click", () => setMode(button.dataset.mode)));
   panel.querySelector("#ai-studio-generate").addEventListener("click", generate);
   setMode("image");
+  checkRuntime();
+}
+
+
+async function checkRuntime() {
+  const status = document.querySelector("#ai-studio-status");
+  const models = document.querySelector("#ai-studio-models");
+  if (!status) return;
+  const configuredBase = document.querySelector('meta[name="capsut-api-base"]')?.content?.trim() || "";
+  const base = configuredBase.replace(/\\/+$/, "");
+  const healthUrl = `${base}/v1/ai/runtime/health`;
+  const modelsUrl = `${base}/v1/ai/models`;
+  status.textContent = "جارٍ فحص اتصال محرك التوليد المجاني…";
+  if (models) models.textContent = "";
+  try {
+    const response = await fetch(healthUrl, { method: "GET", headers: { Accept: "application/json" }, cache: "no-store" });
+    const health = await response.json();
+    if (health.runtime === "none" || health.status === "disabled") {
+      status.textContent = "الخادم متاح، لكن محرك ComfyUI غير مربوط. لن يتم إرسال طلب توليد ولن تُخصم أي رسوم.";
+    } else if (health.available && health.runtime === "comfyui") {
+      status.textContent = "محرك ComfyUI متصل. نفحص النماذج المثبتة وموافقة الترخيص قبل إتاحة التوليد.";
+    } else {
+      status.textContent = health.message || "محرك التوليد غير متاح حالياً. لا يوجد تحويل إلى خدمة مدفوعة.";
+    }
+    const modelResponse = await fetch(modelsUrl, { headers: { Accept: "application/json" }, cache: "no-store" });
+    if (modelResponse.ok) {
+      const catalog = await modelResponse.json();
+      if (models) {
+        const names = Array.isArray(catalog.installed_checkpoints) ? catalog.installed_checkpoints : [];
+        const summary = names.length ? `النماذج المثبتة: ${names.join("، ")}` : "لم يتم تثبيت نموذج صور في المحرك بعد.";
+        const approval = catalog.license_review_approved ? "مراجعة الترخيص: معتمدة من مالك النظام." : "مراجعة الترخيص: لم تعتمد بعد.";
+        const enabled = catalog.generation_enabled ? "النموذج المحدد جاهز من ناحية الإعداد والترخيص." : "التوليد ما زال مقفلاً حتى استكمال الإعداد والمراجعة.";
+        models.textContent = `${summary} ${approval} ${enabled}`;
+      }
+    }
+  } catch {
+    status.textContent = "تعذر الوصول إلى خادم Cap sut. افحص إعداد رابط الخادم؛ لن نستخدم أي مزود مدفوع كبديل.";
+  }
 }
 
 function setStatus(message) {
@@ -78,7 +116,7 @@ style.textContent = `
 .ai-studio-field{display:flex;flex-direction:column;gap:7px;margin:12px 0;font-size:13px;color:#d9e2f0}.ai-studio-field textarea,.ai-studio-field select,.ai-studio-field input,.ai-studio-auth input{width:100%;box-sizing:border-box;background:#09111d;border:1px solid #39465a;border-radius:9px;padding:12px;color:#fff;font:inherit}
 .ai-studio-auth{display:grid;gap:9px;padding:12px;border:1px solid #ffffff1c;border-radius:10px}.ai-studio-auth>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.ai-studio-auth span{color:#8ee9de;font-size:12px}
 .ai-studio-tabs{justify-content:flex-start;border-bottom:1px solid #ffffff1b;margin:15px 0}.ai-studio-tabs button.active{background:#7861e9;border-color:#7861e9;color:white}
-.ai-studio-status{margin:14px 0;padding:12px;background:#202b3d;border-radius:9px;color:#cbd8eb;font-size:13px;line-height:1.7}
+.ai-studio-status{margin:14px 0;padding:12px;background:#202b3d;border-radius:9px;color:#cbd8eb;font-size:13px;line-height:1.7}.ai-studio-models{margin:10px 0;padding:10px 12px;border:1px solid #ffffff20;border-radius:9px;color:#a9b6c8;font-size:12px;line-height:1.8}
 .ai-studio-result{display:grid;gap:10px;justify-items:start}.ai-studio-result img{max-width:100%;max-height:420px;border-radius:10px}.ai-studio-result a{color:#8ee9de}
 .ai-studio-actions{justify-content:flex-start;margin-top:15px}.ai-studio-actions .primary{background:linear-gradient(135deg,#8b78ff,#624be8);color:white;border:0;font-weight:700;padding:11px 20px}.ai-studio-actions button,.ai-studio-head button,.ai-studio-tabs button,.ai-studio-auth button{border-radius:9px;padding:9px 13px;cursor:pointer}.ai-studio-actions button:disabled{opacity:.55;cursor:wait}
 @media(max-width:600px){.ai-studio-dialog{padding:14px}.ai-studio-head h2{font-size:17px}}
