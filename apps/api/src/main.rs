@@ -346,7 +346,7 @@ fn mime_from_extension(name: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{mime_from_extension, parse_allowed_origins};
+    use super::{authorize_ai_generation, mime_from_extension, parse_allowed_origins, HeaderMap, HeaderValue, AUTHORIZATION};
 
 
     #[test]
