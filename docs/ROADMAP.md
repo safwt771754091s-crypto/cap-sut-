@@ -5,6 +5,7 @@
 - Shared project contract
 - Rust workspace and schema types
 - Validation tests and fixtures
+- Zero-cost AI policy: no credits, subscriptions, paid API fallback, or automatic paid compute
 
 ## 1 Manual editor MVP
 - Import video, image and audio
@@ -14,8 +15,7 @@
 - Text and audio controls
 - Save/open/autosave recovery
 - Real FFmpeg MP4 export
-
-- Embed mandatory “Made with Cap sut” watermark in MP4 exports (bottom-right, 75% opacity); paid-plan customization is server-entitlement gated.
+- Optional creator watermark controlled by the project owner; no paid-plan entitlement gate
 
 ## 2 Rendering platform
 - Render plan
@@ -23,13 +23,17 @@
 - Headless CLI
 - REST API and typed SDK
 - Batch rendering and webhooks
+- Export works without AI credentials or paid service keys
 
 ## 3 AI Video Factory
 - Prompt to brief/script/storyboard
-- Asset generation/selection adapters
-- Voice and captions
+- Open-weight image/video model adapters
+- ComfyUI-compatible free-runtime bridge
+- Runtime availability check before accepting generation
+- Voice and captions using open-source tools where feasible
 - Editable timeline generation
-- Cost/rate/resource controls
+- No credits, tokens, paid API keys, paid fallback, or paid GPU provisioning
+- If free compute is unavailable, explain the wait/unavailable state without asking for payment
 
 ## 4 Advanced creator features
 - Keyframes, filters, transitions and masks
