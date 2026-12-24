@@ -248,8 +248,9 @@ impl AiRuntime {
         let mime_type = response.headers().get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .unwrap_or("")
-            .split(';').next().unwrap_or("");
-        if !matches!(mime_type, "image/png" | "image/jpeg" | "image/webp") {
+            .split(';').next().unwrap_or("")
+            .to_string();
+        if !matches!(mime_type.as_str(), "image/png" | "image/jpeg" | "image/webp") {
             return Err(RuntimeError::Rejected);
         }
         if response.content_length().is_some_and(|length| length > 20 * 1024 * 1024) {
@@ -260,7 +261,7 @@ impl AiRuntime {
         if bytes.len() > 20 * 1024 * 1024 {
             return Err(RuntimeError::Rejected);
         }
-        Ok((bytes.to_vec(), mime_type.to_string()))
+        Ok((bytes.to_vec(), mime_type))
     }
 
     pub async fn health(&self) -> RuntimeHealth {
