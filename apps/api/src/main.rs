@@ -7,7 +7,7 @@ use axum::{
 };
 mod ai_runtime;
 
-use ai_runtime::{AiRuntime, RuntimeError, RuntimeHealth, TextToImageRequest};
+use ai_runtime::{AiJobStatus, AiRuntime, RuntimeError, RuntimeHealth, TextToImageRequest};
 use capsut_core::Project;
 use capsut_render::{build_render_plan, execute_render, RenderRequest};
 use serde::{Deserialize, Serialize};
@@ -100,6 +100,8 @@ async fn main() {
         .route("/health", get(health))
         .route("/v1/ai/runtime/health", get(ai_runtime_health))
         .route("/v1/ai/images", post(create_ai_image))
+        .route("/v1/ai/jobs/{job_id}", get(get_ai_job))
+        .route("/v1/ai/jobs/{job_id}/images/{index}", get(download_ai_image))
         .route("/v1/assets", post(upload_asset))
         .route("/v1/renders", post(create_render))
         .route("/v1/renders/{job_id}/download", get(download_render))
@@ -219,6 +221,54 @@ async fn create_ai_image(
             error: message.to_string(),
         }))),
     }
+}
+
+
+async fn get_ai_job(
+    State(state): State<Arc<AppState>>,
+    Path(job_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<AiJobStatus>, (StatusCode, Json<ErrorResponse>)> {
+    authorize_ai_generation(&headers, state.ai_api_token.as_deref())
+        .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
+    state.ai_runtime.job_status(&job_id).await
+        .map(Json)
+        .map_err(runtime_error_response)
+}
+
+async fn download_ai_image(
+    State(state): State<Arc<AppState>>,
+    Path((job_id, index)): Path<(String, usize)>,
+    headers: HeaderMap,
+) -> Result<Response, (StatusCode, Json<ErrorResponse>)> {
+    authorize_ai_generation(&headers, state.ai_api_token.as_deref())
+        .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
+    let (bytes, mime_type) = state.ai_runtime.download_image(&job_id, index).await
+        .map_err(runtime_error_response)?;
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, mime_type)
+        .header(CONTENT_LENGTH, bytes.len())
+        .header(CONTENT_DISPOSITION, format!("attachment; filename=\\"capsut-image-{index}\\""))
+        .body(axum::body::Body::from(bytes))
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse {
+            ok: false,
+            error: "Could not construct the image response.".into(),
+        })))
+}
+
+fn runtime_error_response(error: RuntimeError) -> (StatusCode, Json<ErrorResponse>) {
+    let (status, message) = match error {
+        RuntimeError::InvalidInput(message) => (StatusCode::BAD_REQUEST, message.to_string()),
+        RuntimeError::InvalidJobId => (StatusCode::BAD_REQUEST, "Invalid AI job identifier.".into()),
+        RuntimeError::NotFound => (StatusCode::NOT_FOUND, "AI job or image was not found.".into()),
+        RuntimeError::NotReady => (StatusCode::CONFLICT, "The AI image is not ready yet.".into()),
+        RuntimeError::ModelNotConfigured => (StatusCode::SERVICE_UNAVAILABLE, "No owner-approved ComfyUI checkpoint is configured.".into()),
+        RuntimeError::ModelNotInstalled => (StatusCode::SERVICE_UNAVAILABLE, "The configured checkpoint is not installed in ComfyUI.".into()),
+        RuntimeError::Rejected => (StatusCode::BAD_GATEWAY, "ComfyUI rejected the request or returned an unsupported image.".into()),
+        RuntimeError::Unavailable(message) => (StatusCode::SERVICE_UNAVAILABLE, message.to_string()),
+    };
+    (status, Json(ErrorResponse { ok: false, error: message }))
 }
 
 async fn upload_asset(
