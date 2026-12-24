@@ -259,81 +259,8 @@ async function loadGeneratedAssets() {
   } catch (error) { list.textContent = "تعذر تحميل المكتبة: " + error.message; }
 }
 
-async function generateVideo() {
-  setStatus("توليد الفيديو غير متاح بعد. لن يتم الاتصال بأي مزود مدفوع أو بدء مهمة قد تُكلّف مالًا.");
-  return;
-  const panel = document.querySelector("#ai-studio-panel");
-  const prompt = panel?.querySelector("#ai-studio-prompt")?.value.trim() || "";
-  if (prompt.length < 8) return setStatus("اكتب وصفًا للفيديو لا يقل عن 8 أحرف.");
-  let base;
-  try { base = apiBase(); } catch (error) { return setStatus(error.message); }
-  busy = true;
-  const button = panel.querySelector("#ai-studio-generate");
-  button.disabled = true;
-  const result = panel.querySelector("#ai-studio-result");
-  result.replaceChildren();
-  setStatus("جارٍ إرسال مهمة الفيديو إلى مزود التوليد…");
-  try {
-    const response = await fetch(base + "/v1/generate/video", {
-      method:"POST", credentials:"include",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({prompt})
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || ("HTTP " + response.status));
-    if (!body.job_id) throw new Error("لم يُرجع الخادم رقم مهمة صالحًا.");
-    setStatus("تم قبول المهمة. جارٍ توليد الفيديو؛ قد يستغرق ذلك عدة دقائق…");
-    const deadline = Date.now() + 30 * 60 * 1000;
-    while (Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 6000));
-      const poll = await fetch(base + "/v1/generate/video/" + encodeURIComponent(body.job_id), {credentials:"include"});
-      const status = await poll.json().catch(() => ({}));
-      if (!poll.ok) throw new Error(status.error || ("HTTP " + poll.status));
-      if (status.status === "failed") throw new Error("أخفق مزود الفيديو في إنشاء المقطع. جرّب وصفًا آخر.");
-      if (status.status === "succeeded" && status.asset_url) {
-        const url = base + status.asset_url;
-        const video = document.createElement("video");
-        video.controls = true;
-        video.playsInline = true;
-        video.preload = "metadata";
-        video.src = url;
-        video.style.maxWidth = "100%";
-        video.style.maxHeight = "420px";
-        result.append(video);
-        const download = document.createElement("a");
-        download.href = url;
-        download.download = status.file_name || "capsut-generated-video.mp4";
-        download.textContent = "تنزيل الفيديو الناتج";
-        result.append(download);
-        const importButton = document.createElement("button");
-        importButton.type = "button";
-        importButton.textContent = "إضافة الفيديو إلى محرر Cap sut";
-        importButton.addEventListener("click", async () => {
-          importButton.disabled = true;
-          try {
-            const fileResponse = await fetch(url,{credentials:"include"});
-            if (!fileResponse.ok) throw new Error("تعذر تنزيل الفيديو من مكتبة الأصول.");
-            const blob = await fileResponse.blob();
-            const file = new File([blob],download.download,{type:status.mime_type || blob.type || "video/mp4"});
-            window.dispatchEvent(new CustomEvent("capsut:import-generated-video",{detail:{file}}));
-            setStatus("تم إرسال الفيديو إلى المحرر. أكمل رفعه إلى خادم التصيير عند الطلب.");
-          } catch (error) {
-            setStatus("تعذر إدخال الفيديو للمحرر: " + error.message);
-          } finally { importButton.disabled = false; }
-        });
-        result.append(importButton);
-        setStatus("اكتمل توليد الفيديو وحُفظ في مكتبة أصول حسابك. يمكنك تنزيله أو إدخاله إلى المحرر.");
-        return;
-      }
-      setStatus(status.status === "running" ? "المزوّد ينشئ الفيديو الآن…" : "الفيديو في قائمة الانتظار…");
-    }
-    throw new Error("ما زالت المهمة قيد التنفيذ. أعد فتح الاستوديو وتحقق من المهمة لاحقًا.");
-  } catch (error) {
-    setStatus("لم يكتمل توليد الفيديو: " + error.message);
-  } finally {
-    busy = false;
-    if (button) button.disabled = false;
-  }
+function generateVideo() {
+  setStatus("توليد الفيديو غير مفعّل. لن نرسل وصفك إلى FAL أو أي مزود مدفوع، ولن تبدأ أي عملية قد تُكلّف مالًا.");
 }
 
 const style = document.createElement("style");
