@@ -1,6 +1,7 @@
 name: Cap sut zero-cost branch checks
 
 on:
+  workflow_dispatch:
   push:
     branches: [feat/zero-cost-ai-video-policy]
   pull_request:
