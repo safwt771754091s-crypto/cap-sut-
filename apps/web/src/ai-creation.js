@@ -23,7 +23,6 @@ function openAIStudio() {
       <div class="ai-studio-free-notice">محرك Cap sut المجاني مفتوح المصدر قيد التجهيز. لن نستخدم خدمات مدفوعة أو نطلب مفاتيح API أو رموزًا أو بيانات دفع.</div>
       <div class="ai-studio-tabs"><button data-mode="image" class="active">نص ← صورة</button><button data-mode="video">نص ← فيديو</button></div>
       <label class="ai-studio-field" id="ai-studio-prompt-label"><span id="ai-studio-prompt-title">اكتب وصف الصورة</span><textarea id="ai-studio-prompt" rows="5" maxlength="1200" placeholder="مثال: مشهد سينمائي لمدينة صنعاء القديمة وقت الغروب، إضاءة ذهبية وتفاصيل واقعية…"></textarea></label>
-      <label class="ai-studio-field">جودة الصورة<select id="ai-studio-quality"><option value="4">سريعة — 4 خطوات</option><option value="8">أعلى جودة — 8 خطوات</option></select></label>
       <div class="ai-studio-status" id="ai-studio-status" role="status" aria-live="polite">جارٍ فحص اتصال محرك الذكاء الاصطناعي…</div><div class="ai-studio-models" id="ai-studio-models"></div>
       <div id="ai-studio-result" class="ai-studio-result"></div>
       <footer class="ai-studio-actions"><button id="ai-studio-generate" class="primary">إنشاء الصورة</button></footer>
@@ -101,11 +100,11 @@ function generate() {
   if (mode === "video") return generateVideo();
   const prompt = document.querySelector("#ai-studio-prompt")?.value.trim() || "";
   if (prompt.length < 3) return setStatus("اكتب وصفًا واضحًا أولًا.");
-  setStatus("التوليد المجاني غير متاح بعد لأن محرك ComfyUI المفتوح المصدر لم يُربط. لم يتم إرسال أي طلب ولن تُخصم أي رسوم.");
+  setStatus("طلب التوليد ما زال مقفلاً: لم نكمل بعد نظام جلسات المستخدم الآمن الذي يربط حسابك بالخادم دون كشف رمز الخادم داخل المتصفح. لم يتم إرسال الطلب.");
 }
 
 function generateVideo() {
-  setStatus("التوليد المجاني للفيديو غير متاح بعد. نعمل على ربط نماذج مفتوحة المصدر عبر ComfyUI؛ لا يوجد مزود مدفوع بديل.");
+  setStatus("محرك توليد الفيديو المفتوح المصدر وسير عمله لم يُربطا بعد. لن نرسل الطلب إلى خدمة مدفوعة أو نطلب منك شراء أرصدة.");
 }
 
 const style = document.createElement("style");
