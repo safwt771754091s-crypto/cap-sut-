@@ -42,7 +42,7 @@ async function checkRuntime() {
   const models = document.querySelector("#ai-studio-models");
   if (!status) return;
   const configuredBase = document.querySelector('meta[name="capsut-api-base"]')?.content?.trim() || "";
-  const base = configuredBase.replace(/\\/+$/, "");
+  const base = configuredBase.replace(/\/+$/, "");
   const healthUrl = `${base}/v1/ai/runtime/health`;
   const modelsUrl = `${base}/v1/ai/models`;
   status.textContent = "جارٍ فحص اتصال محرك التوليد المجاني…";
