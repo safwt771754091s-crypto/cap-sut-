@@ -1,6 +1,6 @@
 use axum::{
     extract::{DefaultBodyLimit, Multipart, Path, State},
-    http::{header::{AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE}, HeaderValue, Method, StatusCode},
+    http::{header::{AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE}, HeaderMap, HeaderValue, Method, StatusCode},
     response::{Json, Response},
     routing::{get, post},
     Router,
@@ -25,6 +25,7 @@ struct AppState {
     output_dir: PathBuf,
     asset_dir: PathBuf,
     ai_runtime: AiRuntime,
+    ai_api_token: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -87,7 +88,11 @@ async fn main() {
     tokio::fs::create_dir_all(&asset_dir).await.expect("create asset dir");
 
     let ai_runtime = AiRuntime::from_env().expect("invalid AI runtime configuration");
-    let state = Arc::new(AppState { ffmpeg_bin, output_dir, asset_dir, ai_runtime });
+    let ai_api_token = std::env::var("CAPSUT_AI_API_TOKEN").ok();
+    if ai_api_token.as_ref().is_some_and(|token| token.len() < 32) {
+        panic!("CAPSUT_AI_API_TOKEN must contain at least 32 characters");
+    }
+    let state = Arc::new(AppState { ffmpeg_bin, output_dir, asset_dir, ai_runtime, ai_api_token });
     let allowed_origins = parse_allowed_origins(std::env::var("CAPSUT_CORS_ALLOWED_ORIGINS").ok().as_deref())
         .expect("CAPSUT_CORS_ALLOWED_ORIGINS must contain valid exact origins");
 
@@ -113,6 +118,28 @@ async fn main() {
 
     println!("Cap sut API listening on {}", listener.local_addr().unwrap());
     axum::serve(listener, app).await.expect("serve API");
+}
+
+fn authorize_ai_generation(headers: &HeaderMap, expected: Option<&str>) -> Result<(), (StatusCode, String)> {
+    let expected = expected.ok_or_else(|| (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "AI generation is locked until a private server-side token is configured.".to_string(),
+    ))?;
+    let supplied = headers.get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or_else(|| (StatusCode::UNAUTHORIZED, "A valid Bearer token is required.".to_string()))?;
+    if !constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
+        return Err((StatusCode::UNAUTHORIZED, "A valid Bearer token is required.".to_string()));
+    }
+    Ok(())
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter().zip(right).fold(0_u8, |difference, (a, b)| difference | (a ^ b)) == 0
 }
 
 fn parse_allowed_origins(raw: Option<&str>) -> Result<Vec<HeaderValue>, String> {
@@ -157,8 +184,13 @@ async fn ai_runtime_health(State(state): State<Arc<AppState>>) -> (StatusCode, J
 
 async fn create_ai_image(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(request): Json<TextToImageRequest>,
 ) -> Result<(StatusCode, Json<AiGenerationResponse>), (StatusCode, Json<ErrorResponse>)> {
+    if let Err((status, error)) = authorize_ai_generation(&headers, state.ai_api_token.as_deref()) {
+        return Err((status, Json(ErrorResponse { ok: false, error })));
+    }
+
     match state.ai_runtime.submit_text_to_image(&request).await {
         Ok(job_id) => Ok((StatusCode::ACCEPTED, Json(AiGenerationResponse {
             ok: true,
@@ -315,6 +347,19 @@ fn mime_from_extension(name: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{mime_from_extension, parse_allowed_origins};
+
+
+    #[test]
+    fn ai_generation_requires_a_server_side_bearer_token() {
+        let headers = HeaderMap::new();
+        assert!(authorize_ai_generation(&headers, None).is_err());
+        assert!(authorize_ai_generation(&headers, Some("a-secure-token-with-at-least-32-characters")).is_err());
+
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer a-secure-token-with-at-least-32-characters"));
+        assert!(authorize_ai_generation(&headers, Some("a-secure-token-with-at-least-32-characters")).is_ok());
+        assert!(authorize_ai_generation(&headers, Some("different-token-with-at-least-32-characters")).is_err());
+    }
 
     #[test]
     fn infers_common_video_mime() {
