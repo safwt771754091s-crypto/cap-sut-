@@ -1,10 +1,50 @@
 use reqwest::{Client, Url};
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::{
     net::IpAddr,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TextToImageRequest {
+    pub prompt: String,
+    pub negative_prompt: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub seed: Option<u64>,
+}
+
+#[derive(Debug)]
+pub enum RuntimeError {
+    Unavailable(&'static str),
+    ModelNotConfigured,
+    ModelNotInstalled,
+    Rejected,
+    InvalidInput(&'static str),
+}
+
+impl TextToImageRequest {
+    pub fn validate(&self) -> Result<(), RuntimeError> {
+        let prompt = self.prompt.trim();
+        if prompt.is_empty() {
+            return Err(RuntimeError::InvalidInput("A non-empty image prompt is required."));
+        }
+        if prompt.len() > 4000 {
+            return Err(RuntimeError::InvalidInput("The image prompt must be 4000 bytes or fewer."));
+        }
+        if self.negative_prompt.as_deref().unwrap_or("").len() > 1500 {
+            return Err(RuntimeError::InvalidInput("The negative prompt must be 1500 bytes or fewer."));
+        }
+        for dimension in [self.width.unwrap_or(512), self.height.unwrap_or(512)] {
+            if !(256..=1024).contains(&dimension) || dimension % 64 != 0 {
+                return Err(RuntimeError::InvalidInput("Image width and height must be multiples of 64 between 256 and 1024."));
+            }
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone)]
 pub struct AiRuntime {
@@ -53,6 +93,63 @@ impl AiRuntime {
         }
     }
 
+
+    pub async fn submit_text_to_image(&self, request: &TextToImageRequest) -> Result<String, RuntimeError> {
+        request.validate()?;
+        let (base_url, client) = match &self.mode {
+            RuntimeMode::Disabled => return Err(RuntimeError::Unavailable("AI generation is disabled; no runtime is connected.")),
+            RuntimeMode::ComfyUi { base_url, client } => (base_url, client),
+        };
+
+        let checkpoint = std::env::var("CAPSUT_COMFYUI_CHECKPOINT")
+            .map_err(|_| RuntimeError::ModelNotConfigured)?;
+        if checkpoint.trim().is_empty() || checkpoint.contains('/') || checkpoint.contains('\\') {
+            return Err(RuntimeError::ModelNotConfigured);
+        }
+
+        let node_info_url = base_url.join("object_info/CheckpointLoaderSimple")
+            .map_err(|_| RuntimeError::Unavailable("The configured ComfyUI endpoint is invalid."))?;
+        let node_info = client.get(node_info_url).send().await
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI is not reachable."))?
+            .error_for_status()
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI could not provide its installed checkpoint list."))?
+            .json::<Value>().await
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI returned invalid node metadata."))?;
+
+        let installed = node_info
+            .pointer("/CheckpointLoaderSimple/input/required/ckpt_name/0")
+            .and_then(Value::as_array)
+            .ok_or(RuntimeError::Unavailable("ComfyUI does not expose the standard checkpoint loader node."))?;
+        let checkpoint_installed = installed.iter().filter_map(Value::as_str).any(|name| name == checkpoint);
+        if !checkpoint_installed {
+            return Err(RuntimeError::ModelNotInstalled);
+        }
+
+        let seed = request.seed.unwrap_or_else(|| {
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+        });
+        let workflow = build_text_to_image_workflow(
+            &request.prompt,
+            request.negative_prompt.as_deref().unwrap_or(""),
+            request.width.unwrap_or(512),
+            request.height.unwrap_or(512),
+            seed,
+            &checkpoint,
+        );
+        let submit_url = base_url.join("prompt")
+            .map_err(|_| RuntimeError::Unavailable("The configured ComfyUI endpoint is invalid."))?;
+        let response = client.post(submit_url).json(&json!({ "prompt": workflow })).send().await
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI could not accept the generation job."))?;
+        if !response.status().is_success() {
+            return Err(RuntimeError::Rejected);
+        }
+        let payload = response.json::<Value>().await
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI returned an invalid job response."))?;
+        payload.get("prompt_id").and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or(RuntimeError::Rejected)
+    }
+
     pub async fn health(&self) -> RuntimeHealth {
         match &self.mode {
             RuntimeMode::Disabled => RuntimeHealth {
@@ -88,6 +185,58 @@ impl AiRuntime {
             }
         }
     }
+}
+
+
+fn build_text_to_image_workflow(
+    prompt: &str,
+    negative_prompt: &str,
+    width: u32,
+    height: u32,
+    seed: u64,
+    checkpoint: &str,
+) -> Value {
+    json!({
+        "3": {
+            "class_type": "KSampler",
+            "inputs": {
+                "seed": seed,
+                "steps": 20,
+                "cfg": 7.0,
+                "sampler_name": "euler",
+                "scheduler": "normal",
+                "denoise": 1.0,
+                "model": ["4", 0],
+                "positive": ["6", 0],
+                "negative": ["7", 0],
+                "latent_image": ["5", 0]
+            }
+        },
+        "4": {
+            "class_type": "CheckpointLoaderSimple",
+            "inputs": { "ckpt_name": checkpoint }
+        },
+        "5": {
+            "class_type": "EmptyLatentImage",
+            "inputs": { "width": width, "height": height, "batch_size": 1 }
+        },
+        "6": {
+            "class_type": "CLIPTextEncode",
+            "inputs": { "text": prompt, "clip": ["4", 1] }
+        },
+        "7": {
+            "class_type": "CLIPTextEncode",
+            "inputs": { "text": negative_prompt, "clip": ["4", 1] }
+        },
+        "8": {
+            "class_type": "VAEDecode",
+            "inputs": { "samples": ["3", 0], "vae": ["4", 2] }
+        },
+        "9": {
+            "class_type": "SaveImage",
+            "inputs": { "filename_prefix": "capsut", "images": ["8", 0] }
+        }
+    })
 }
 
 fn unavailable(status: &'static str, message: &'static str) -> RuntimeHealth {
@@ -140,7 +289,7 @@ fn is_private_runtime_ip(address: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_private_runtime_ip, validate_private_runtime_url};
+    use super::{build_text_to_image_workflow, is_private_runtime_ip, validate_private_runtime_url, RuntimeError, TextToImageRequest};
     use std::net::IpAddr;
 
     #[test]
