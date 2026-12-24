@@ -23,6 +23,9 @@ pub enum RuntimeError {
     ModelNotInstalled,
     Rejected,
     InvalidInput(&'static str),
+    NotFound,
+    NotReady,
+    InvalidJobId,
 }
 
 impl TextToImageRequest {
@@ -44,6 +47,22 @@ impl TextToImageRequest {
         }
         Ok(())
     }
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AiImageOutput {
+    pub index: usize,
+    pub filename: String,
+    pub subfolder: String,
+    pub image_type: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AiJobStatus {
+    pub job_id: String,
+    pub status: String,
+    pub images: Vec<AiImageOutput>,
 }
 
 #[derive(Clone)]
@@ -150,6 +169,100 @@ impl AiRuntime {
             .ok_or(RuntimeError::Rejected)
     }
 
+
+    pub async fn job_status(&self, job_id: &str) -> Result<AiJobStatus, RuntimeError> {
+        if !valid_prompt_id(job_id) {
+            return Err(RuntimeError::InvalidJobId);
+        }
+        let (base_url, client) = match &self.mode {
+            RuntimeMode::Disabled => return Err(RuntimeError::Unavailable("AI generation is disabled; no runtime is connected.")),
+            RuntimeMode::ComfyUi { base_url, client } => (base_url, client),
+        };
+
+        let history_url = base_url.join(&format!("history/{job_id}"))
+            .map_err(|_| RuntimeError::Unavailable("The configured ComfyUI endpoint is invalid."))?;
+        let history = client.get(history_url).send().await
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI is not reachable."))?
+            .error_for_status()
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI could not return job history."))?
+            .json::<Value>().await
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI returned invalid job history."))?;
+
+        if let Some(entry) = history.get(job_id) {
+            let status_text = entry.pointer("/status/status_str").and_then(Value::as_str).unwrap_or("running");
+            let completed = entry.pointer("/status/completed").and_then(Value::as_bool).unwrap_or(false);
+            let status = match status_text {
+                "success" => "completed",
+                "error" => "failed",
+                _ if completed => "completed",
+                _ => "running",
+            };
+            let images = extract_image_outputs(entry.get("outputs"));
+            return Ok(AiJobStatus { job_id: job_id.to_string(), status: status.to_string(), images });
+        }
+
+        let queue_url = base_url.join("queue")
+            .map_err(|_| RuntimeError::Unavailable("The configured ComfyUI endpoint is invalid."))?;
+        let queue = client.get(queue_url).send().await
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI is not reachable."))?
+            .error_for_status()
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI could not return queue status."))?
+            .json::<Value>().await
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI returned invalid queue status."))?;
+        if queue_contains_job(queue.get("queue_running"), job_id) {
+            return Ok(AiJobStatus { job_id: job_id.to_string(), status: "running".into(), images: Vec::new() });
+        }
+        if queue_contains_job(queue.get("queue_pending"), job_id) {
+            return Ok(AiJobStatus { job_id: job_id.to_string(), status: "queued".into(), images: Vec::new() });
+        }
+        Err(RuntimeError::NotFound)
+    }
+
+    pub async fn download_image(&self, job_id: &str, image_index: usize) -> Result<(Vec<u8>, String), RuntimeError> {
+        let status = self.job_status(job_id).await?;
+        if status.status != "completed" {
+            return Err(RuntimeError::NotReady);
+        }
+        let image = status.images.get(image_index).ok_or(RuntimeError::NotFound)?;
+        if image.image_type != "output" || !image.subfolder.is_empty()
+            || image.filename.is_empty()
+            || !image.filename.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+        {
+            return Err(RuntimeError::NotFound);
+        }
+
+        let (base_url, client) = match &self.mode {
+            RuntimeMode::Disabled => return Err(RuntimeError::Unavailable("AI generation is disabled; no runtime is connected.")),
+            RuntimeMode::ComfyUi { base_url, client } => (base_url, client),
+        };
+        let mut image_url = base_url.join("view")
+            .map_err(|_| RuntimeError::Unavailable("The configured ComfyUI endpoint is invalid."))?;
+        image_url.query_pairs_mut()
+            .append_pair("filename", &image.filename)
+            .append_pair("subfolder", "")
+            .append_pair("type", "output");
+        let response = client.get(image_url).send().await
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI image download failed."))?
+            .error_for_status()
+            .map_err(|_| RuntimeError::NotFound)?;
+        let mime_type = response.headers().get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .split(';').next().unwrap_or("");
+        if !matches!(mime_type, "image/png" | "image/jpeg" | "image/webp") {
+            return Err(RuntimeError::Rejected);
+        }
+        if response.content_length().is_some_and(|length| length > 20 * 1024 * 1024) {
+            return Err(RuntimeError::Rejected);
+        }
+        let bytes = response.bytes().await
+            .map_err(|_| RuntimeError::Unavailable("ComfyUI image download failed."))?;
+        if bytes.len() > 20 * 1024 * 1024 {
+            return Err(RuntimeError::Rejected);
+        }
+        Ok((bytes.to_vec(), mime_type.to_string()))
+    }
+
     pub async fn health(&self) -> RuntimeHealth {
         match &self.mode {
             RuntimeMode::Disabled => RuntimeHealth {
@@ -187,6 +300,44 @@ impl AiRuntime {
     }
 }
 
+
+
+fn valid_prompt_id(value: &str) -> bool {
+    value.len() == 36
+        && value.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
+}
+
+fn queue_contains_job(queue: Option<&Value>, job_id: &str) -> bool {
+    queue.and_then(Value::as_array).is_some_and(|items| {
+        items.iter().any(|item| item.as_array()
+            .and_then(|parts| parts.get(1))
+            .and_then(Value::as_str) == Some(job_id))
+    })
+}
+
+fn extract_image_outputs(outputs: Option<&Value>) -> Vec<AiImageOutput> {
+    let mut images = Vec::new();
+    if let Some(outputs) = outputs.and_then(Value::as_object) {
+        for output in outputs.values() {
+            if let Some(items) = output.get("images").and_then(Value::as_array) {
+                for item in items {
+                    let filename = item.get("filename").and_then(Value::as_str).unwrap_or("");
+                    let subfolder = item.get("subfolder").and_then(Value::as_str).unwrap_or("");
+                    let image_type = item.get("type").and_then(Value::as_str).unwrap_or("");
+                    if !filename.is_empty() && image_type == "output" {
+                        images.push(AiImageOutput {
+                            index: images.len(),
+                            filename: filename.to_string(),
+                            subfolder: subfolder.to_string(),
+                            image_type: image_type.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    images
+}
 
 fn build_text_to_image_workflow(
     prompt: &str,
