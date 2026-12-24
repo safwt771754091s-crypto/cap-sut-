@@ -19,12 +19,12 @@ function openAIStudio() {
   panel.dir = "rtl";
   panel.innerHTML = `
     <section class="ai-studio-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-studio-title">
-      <header class="ai-studio-head"><div><h2 id="ai-studio-title">استوديو الإنشاء بالذكاء الاصطناعي</h2><p>أنشئ صورًا وفيديوهات حقيقية من وصفك، ثم أرسل الفيديو الناتج إلى محرر Cap sut.</p></div><button id="ai-studio-close">إغلاق ✕</button></header>
+      <header class="ai-studio-head"><div><h2 id="ai-studio-title">استوديو الإنشاء بالذكاء الاصطناعي</h2><p>واجهة التوليد المجاني بالذكاء الاصطناعي؛ لن تُفعّل حتى يتصل محرك مفتوح المصدر مجاني.</p></div><button id="ai-studio-close">إغلاق ✕</button></header>
       <div class="ai-studio-free-notice">محرك Cap sut المجاني مفتوح المصدر قيد التجهيز. لن نستخدم خدمات مدفوعة أو نطلب مفاتيح API أو رموزًا أو بيانات دفع.</div>
       <div class="ai-studio-tabs"><button data-mode="image" class="active">نص ← صورة</button><button data-mode="video">نص ← فيديو</button></div>
-      <label class="ai-studio-field" id="ai-studio-prompt-label">اكتب وصف الصورة<textarea id="ai-studio-prompt" rows="5" maxlength="1200" placeholder="مثال: مشهد سينمائي لمدينة صنعاء القديمة وقت الغروب، إضاءة ذهبية وتفاصيل واقعية…"></textarea></label>
+      <label class="ai-studio-field" id="ai-studio-prompt-label"><span id="ai-studio-prompt-title">اكتب وصف الصورة</span><textarea id="ai-studio-prompt" rows="5" maxlength="1200" placeholder="مثال: مشهد سينمائي لمدينة صنعاء القديمة وقت الغروب، إضاءة ذهبية وتفاصيل واقعية…"></textarea></label>
       <label class="ai-studio-field">جودة الصورة<select id="ai-studio-quality"><option value="4">سريعة — 4 خطوات</option><option value="8">أعلى جودة — 8 خطوات</option></select></label>
-      <div class="ai-studio-status" id="ai-studio-status">أدخل رابط خادم API وسجّل الدخول لبدء توليد الصور.</div>
+      <div class="ai-studio-status" id="ai-studio-status">لا يلزم رابط API أو تسجيل مدفوع. محرك التوليد المجاني قيد التجهيز.</div>
       <div id="ai-studio-result" class="ai-studio-result"></div>
       <footer class="ai-studio-actions"><button id="ai-studio-generate" class="primary">إنشاء الصورة</button></footer>
     </section>`;
@@ -48,7 +48,7 @@ function setMode(next) {
   panel.querySelectorAll("[data-mode]").forEach(button => button.classList.toggle("active", button.dataset.mode === mode));
   const button = panel.querySelector("#ai-studio-generate");
   button.textContent = mode === "video" ? "توليد فيديو مجاني" : "إنشاء صورة مجانية";
-  const label = panel.querySelector("#ai-studio-prompt-label");
+  const label = panel.querySelector("#ai-studio-prompt-title");
   const prompt = panel.querySelector("#ai-studio-prompt");
   const quality = panel.querySelector("#ai-studio-quality")?.closest(".ai-studio-field");
   if (label) label.textContent = mode === "video" ? "اكتب وصف الفيديو" : "اكتب وصف الصورة";
@@ -60,6 +60,7 @@ function setMode(next) {
 }
 
 function generate() {
+  if (mode === "video") return generateVideo();
   const prompt = document.querySelector("#ai-studio-prompt")?.value.trim() || "";
   if (prompt.length < 3) return setStatus("اكتب وصفًا واضحًا أولًا.");
   setStatus("التوليد المجاني غير متاح بعد لأن محرك ComfyUI المفتوح المصدر لم يُربط. لم يتم إرسال أي طلب ولن تُخصم أي رسوم.");
