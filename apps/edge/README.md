@@ -35,15 +35,15 @@ The Worker can call Cloudflare Workers AI through the native `AI` binding:
 
 The binding is declared in `wrangler.toml` as `[ai]`. Generated images are also persisted in the private R2 bucket `capsut-media` when the `MEDIA` binding is provisioned; the Worker records the asset ownership and object key in D1. The endpoint is implemented in source but is not live until the D1 database and R2 bucket are created in the owner's Cloudflare account, the `database_id` placeholder is replaced, the migration is applied, and the Worker is deployed and tested with an authenticated session. Cloudflare's free allocation is account-level and subject to the provider's current quota; the per-user limit does not increase that quota.
 
-## Text-to-video generation
+## Text-to-video generation (disabled)
 
-The Worker now includes a real asynchronous fal queue integration for text-to-video:
+Text-to-video is intentionally disabled in this release. The Worker does not expose a video-generation route and does not call fal, a paid GPU provider, or any fallback service. The editor keeps the video mode visible but blocks submission with a clear message.
 
-- `POST /v1/generate/video` submits a prompt (8–1200 characters), five-second duration, 720p resolution for `fal-ai/wan/v2.7/text-to-video`.
-- `GET /v1/generate/video/:job_id` checks the provider queue, downloads a completed MP4/WebM to the private R2 bucket, and records it as an owner-scoped asset in D1.
-- `GET /v1/assets` lists the signed-in user's ready assets; `GET /v1/assets/:asset_id` streams only that user's asset.
-- Each account is limited to three video submissions per UTC day. Downloads are streamed and capped at 100 MB. Provider queue and media URLs are host-validated before fetching.
-- The browser never receives the fal API key. Store it as a Worker secret: `npx wrangler secret put FAL_KEY`.
-- Optional model override: `FAL_VIDEO_MODEL` in Worker vars. Default: `fal-ai/wan/v2.7/text-to-video`.
+A future video engine must be open-source/self-hosted or run on resources explicitly confirmed to be free, with a verified no-billing boundary. No free, unlimited GPU capacity is assumed.
 
-Provisioning is required before this feature can run: replace the D1 placeholder with the real database ID, create the named D1 database and R2 bucket, apply migrations remotely, set `FAL_KEY`, and deploy the Worker. The provider performs paid GPU inference; set a spending limit and review fal's current model pricing before enabling it for public users. GitHub Pages is only the static frontend, not the inference server. No video is generated when the provider secret or storage bindings are missing.
+## AI usage safety
+
+- `WORKERS_AI_ENABLED` defaults to `false`; image inference returns HTTP 503 without calling the AI binding until the owner explicitly enables it.
+- Cloudflare Workers AI has account-level usage limits and provider terms that can change. A per-user daily limit is not proof that account usage remains inside a free allocation.
+- Do not set `WORKERS_AI_ENABLED=true` until the account's free allowance, billing behavior, and a platform-wide usage guard have been verified. This repository change does not enable inference or deploy the Worker.
+- Authentication and the session cookie work independently of image inference; the browser never receives a server secret.
