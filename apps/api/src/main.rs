@@ -7,7 +7,7 @@ use axum::{
 };
 mod ai_runtime;
 
-use ai_runtime::{AiRuntime, RuntimeHealth};
+use ai_runtime::{AiRuntime, RuntimeError, RuntimeHealth, TextToImageRequest};
 use capsut_core::Project;
 use capsut_render::{build_render_plan, execute_render, RenderRequest};
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,14 @@ struct AssetResponse {
     size_bytes: usize,
 }
 
+#[derive(Debug, Serialize)]
+struct AiGenerationResponse {
+    ok: bool,
+    job_id: String,
+    status: &'static str,
+    message: &'static str,
+}
+
 #[derive(Debug, Deserialize)]
 struct RenderEnvelope {
     project: Project,
@@ -86,6 +94,7 @@ async fn main() {
     let app = Router::new()
         .route("/health", get(health))
         .route("/v1/ai/runtime/health", get(ai_runtime_health))
+        .route("/v1/ai/images", post(create_ai_image))
         .route("/v1/assets", post(upload_asset))
         .route("/v1/renders", post(create_render))
         .route("/v1/renders/{job_id}/download", get(download_render))
@@ -144,6 +153,40 @@ async fn ai_runtime_health(State(state): State<Arc<AppState>>) -> (StatusCode, J
         StatusCode::SERVICE_UNAVAILABLE
     };
     (status, Json(health))
+}
+
+async fn create_ai_image(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<TextToImageRequest>,
+) -> Result<(StatusCode, Json<AiGenerationResponse>), (StatusCode, Json<ErrorResponse>)> {
+    match state.ai_runtime.submit_text_to_image(&request).await {
+        Ok(job_id) => Ok((StatusCode::ACCEPTED, Json(AiGenerationResponse {
+            ok: true,
+            job_id,
+            status: "queued",
+            message: "The image generation workflow was accepted by the local ComfyUI runtime.",
+        }))),
+        Err(RuntimeError::InvalidInput(message)) => Err((StatusCode::BAD_REQUEST, Json(ErrorResponse {
+            ok: false,
+            error: message.to_string(),
+        }))),
+        Err(RuntimeError::ModelNotConfigured) => Err((StatusCode::SERVICE_UNAVAILABLE, Json(ErrorResponse {
+            ok: false,
+            error: "No owner-approved ComfyUI checkpoint is configured. Review the model license before configuring it.".into(),
+        }))),
+        Err(RuntimeError::ModelNotInstalled) => Err((StatusCode::SERVICE_UNAVAILABLE, Json(ErrorResponse {
+            ok: false,
+            error: "The configured checkpoint is not installed in ComfyUI.".into(),
+        }))),
+        Err(RuntimeError::Rejected) => Err((StatusCode::BAD_GATEWAY, Json(ErrorResponse {
+            ok: false,
+            error: "ComfyUI rejected the generation workflow.".into(),
+        }))),
+        Err(RuntimeError::Unavailable(message)) => Err((StatusCode::SERVICE_UNAVAILABLE, Json(ErrorResponse {
+            ok: false,
+            error: message.to_string(),
+        }))),
+    }
 }
 
 async fn upload_asset(
