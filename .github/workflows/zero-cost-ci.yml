@@ -27,10 +27,30 @@ jobs:
         run: |
           npm run check
           npm run build
-      - name: Verify free-only AI studio
+      - name: Verify authenticated image-only AI studio and no paid video fallback
         run: |
-          ! grep -Eq 'FAL_KEY|GOLPO_API_KEY|CAPSUT_GENERATION_TOKEN|/v1/generate/(image|video)|/v1/auth/' apps/web/src/ai-creation.js
-          grep -q 'محرك التوليد المفتوح المصدر' apps/web/src/ai-creation.js
+          grep -q '/v1/auth/' apps/web/src/ai-creation.js
+          grep -q '/v1/generate/image' apps/web/src/ai-creation.js
+          grep -q 'credentials:"include"' apps/web/src/ai-creation.js
+          ! grep -Eq 'FAL_KEY|GOLPO_API_KEY|CAPSUT_GENERATION_TOKEN|fal\\.run|/v1/generate/video' apps/web/src/ai-creation.js
+          grep -q 'WORKERS_AI_ENABLED !== "true"' apps/edge/src/index.ts
+          grep -q 'WORKERS_AI_ENABLED = "false"' apps/edge/wrangler.toml
+          ! grep -Eq 'FAL_KEY|FAL_VIDEO_MODEL|fal\\.run|/v1/generate/video|video_generation_jobs' apps/edge/src/index.ts
+          grep -q 'currentUser(request, env)' apps/edge/src/index.ts
+          grep -q 'Text-to-video generation (disabled)' apps/edge/README.md
+
+  edge-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Type-check Cloudflare Worker
+        working-directory: apps/edge
+        run: |
+          npm install --no-audit --no-fund
+          npm run check
 
   rust-api:
     runs-on: ubuntu-latest
