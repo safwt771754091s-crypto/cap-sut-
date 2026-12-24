@@ -7,7 +7,7 @@ use axum::{
 };
 mod ai_runtime;
 
-use ai_runtime::{AiJobStatus, AiRuntime, RuntimeError, RuntimeHealth, TextToImageRequest};
+use ai_runtime::{AiJobStatus, AiModelCatalog, AiRuntime, RuntimeError, RuntimeHealth, TextToImageRequest};
 use capsut_core::Project;
 use capsut_render::{build_render_plan, execute_render, RenderRequest};
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,7 @@ async fn main() {
     let app = Router::new()
         .route("/health", get(health))
         .route("/v1/ai/runtime/health", get(ai_runtime_health))
+        .route("/v1/ai/models", get(ai_model_catalog))
         .route("/v1/ai/images", post(create_ai_image))
         .route("/v1/ai/jobs/{job_id}", get(get_ai_job))
         .route("/v1/ai/jobs/{job_id}/images/{index}", get(download_ai_image))
@@ -182,6 +183,15 @@ async fn ai_runtime_health(State(state): State<Arc<AppState>>) -> (StatusCode, J
         StatusCode::SERVICE_UNAVAILABLE
     };
     (status, Json(health))
+}
+
+
+async fn ai_model_catalog(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<AiModelCatalog>, (StatusCode, Json<ErrorResponse>)> {
+    state.ai_runtime.model_catalog().await
+        .map(Json)
+        .map_err(runtime_error_response)
 }
 
 async fn create_ai_image(
