@@ -200,26 +200,7 @@ async fn create_ai_image(
             status: "queued",
             message: "The image generation workflow was accepted by the local ComfyUI runtime.",
         }))),
-        Err(RuntimeError::InvalidInput(message)) => Err((StatusCode::BAD_REQUEST, Json(ErrorResponse {
-            ok: false,
-            error: message.to_string(),
-        }))),
-        Err(RuntimeError::ModelNotConfigured) => Err((StatusCode::SERVICE_UNAVAILABLE, Json(ErrorResponse {
-            ok: false,
-            error: "No owner-approved ComfyUI checkpoint is configured. Review the model license before configuring it.".into(),
-        }))),
-        Err(RuntimeError::ModelNotInstalled) => Err((StatusCode::SERVICE_UNAVAILABLE, Json(ErrorResponse {
-            ok: false,
-            error: "The configured checkpoint is not installed in ComfyUI.".into(),
-        }))),
-        Err(RuntimeError::Rejected) => Err((StatusCode::BAD_GATEWAY, Json(ErrorResponse {
-            ok: false,
-            error: "ComfyUI rejected the generation workflow.".into(),
-        }))),
-        Err(RuntimeError::Unavailable(message)) => Err((StatusCode::SERVICE_UNAVAILABLE, Json(ErrorResponse {
-            ok: false,
-            error: message.to_string(),
-        }))),
+        Err(error) => Err(runtime_error_response(error)),
     }
 }
 
