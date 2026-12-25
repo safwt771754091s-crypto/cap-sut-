@@ -1,4 +1,4 @@
-import { firebaseReady, observeUser, authenticate, logout, uploadUserAsset, saveCloudProject, listCloudProjects } from "./firebase-client.js";
+import { firebaseReady, observeUser, authenticate, logout, uploadUserAsset, resolveUserAsset, saveCloudProject, listCloudProjects } from "./firebase-client.js";
 
 const state = {
   user: null,
@@ -131,7 +131,7 @@ function bind() {
 async function importFile(file) {
   const id = crypto.randomUUID();
   const url = URL.createObjectURL(file);
-  const asset = { id, name: file.name, uri: url, server_uri: null, storage_uri: null, mime_type: file.type || "application/octet-stream", duration_seconds: 0 };
+  const asset = { id, name: file.name, uri: url, server_uri: null, storage_path: null, mime_type: file.type || "application/octet-stream", duration_seconds: 0 };
   state.assetFiles.set(id, file);
   state.project.assets.push(asset);
   const track = ensureVideoTrack();
@@ -143,7 +143,7 @@ async function importFile(file) {
     asset.duration_seconds = Number.isFinite(probe.duration) ? probe.duration : 0;
     let uploadError = null;
     if (state.user) {
-      try { asset.storage_uri = await uploadUserAsset(file, id); }
+      try { asset.storage_path = await uploadUserAsset(file, id); }
       catch (error) { uploadError = "رفع Firebase: " + error.message; }
     }
     clip.source_out_seconds = asset.duration_seconds;
@@ -245,7 +245,7 @@ async function cloudSaveProject() {
   try {
     for (const asset of state.project.assets) {
       const file = state.assetFiles.get(asset.id);
-      if (!asset.storage_uri && file) asset.storage_uri = await uploadUserAsset(file, asset.id);
+      if (!asset.storage_path && file) asset.storage_path = await uploadUserAsset(file, asset.id);
     }
     const id = await saveCloudProject(state.project);
     state.project.project.id = id;
@@ -264,7 +264,7 @@ async function cloudOpenProject() {
     const selected = projects[choice - 1].project;
     if (!selected || selected.schema_version !== "0.1.0") throw new Error("صيغة المشروع غير مدعومة");
     state.project = selected;
-    for (const asset of state.project.assets) asset.uri = asset.storage_uri || asset.server_uri || "";
+    for (const asset of state.project.assets) asset.uri = asset.storage_path ? await resolveUserAsset(asset.storage_path) : (asset.server_uri || "");
     state.assetFiles.clear();
     state.selectedClip = null;
     render();
