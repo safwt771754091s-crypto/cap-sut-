@@ -1,4 +1,8 @@
+import { firebaseReady, observeUser, authenticate, logout, uploadUserAsset, saveCloudProject, listCloudProjects } from "./firebase-client.js";
+
 const state = {
+  user: null,
+  assetFiles: new Map(),
   project: {
     schema_version: "0.1.0",
     project: { id: "capsut-web", name: "مشروع بلا عنوان", width: 1280, height: 720, frame_rate: { numerator: 30, denominator: 1 } },
@@ -30,9 +34,12 @@ function render() {
       <strong>Cap sut</strong>
       <span class="badge">نسخة أولية للاستوديو</span>
       <span class="spacer"></span>
+      <button id="account">${state.user ? escapeHtml(state.user.email || "الحساب") + " · خروج" : "تسجيل الدخول"}</button>
       <button id="new">جديد</button>
-      <button id="open">فتح</button>
-      <button id="save">حفظ</button>
+      <button id="cloud-open">مشاريعي السحابية</button>
+      <button id="cloud-save">حفظ سحابي</button>
+      <button id="open">فتح ملف</button>
+      <button id="save">تنزيل JSON</button>
       <button class="primary" id="export">تصدير MP4</button>
     </header>
     <main class="workspace">
@@ -107,6 +114,9 @@ function bind() {
     document.querySelector("#preview").currentTime = Number(e.target.value);
   });
   document.querySelectorAll("[data-clip]").forEach(b => b.onclick = () => { state.selectedClip = b.dataset.clip; render(); });
+  document.querySelector("#account")?.addEventListener("click", handleAccount);
+  document.querySelector("#cloud-save")?.addEventListener("click", cloudSaveProject);
+  document.querySelector("#cloud-open")?.addEventListener("click", cloudOpenProject);
   document.querySelector("#new")?.addEventListener("click", newProject);
   document.querySelector("#save")?.addEventListener("click", saveProject);
   document.querySelector("#open")?.addEventListener("click", openProject);
@@ -121,7 +131,8 @@ function bind() {
 async function importFile(file) {
   const id = crypto.randomUUID();
   const url = URL.createObjectURL(file);
-  const asset = { id, name: file.name, uri: url, server_uri: null, mime_type: file.type || "application/octet-stream", duration_seconds: 0 };
+  const asset = { id, name: file.name, uri: url, server_uri: null, storage_uri: null, mime_type: file.type || "application/octet-stream", duration_seconds: 0 };
+  state.assetFiles.set(id, file);
   state.project.assets.push(asset);
   const track = ensureVideoTrack();
   const clip = { id: crypto.randomUUID(), asset_id: id, timeline_start_seconds: state.project.timeline.duration_seconds, source_in_seconds: 0, source_out_seconds: 0, timeline_duration: 0 };
@@ -131,6 +142,10 @@ async function importFile(file) {
   probe.onloadedmetadata = async () => {
     asset.duration_seconds = Number.isFinite(probe.duration) ? probe.duration : 0;
     let uploadError = null;
+    if (state.user) {
+      try { asset.storage_uri = await uploadUserAsset(file, id); }
+      catch (error) { uploadError = "رفع Firebase: " + error.message; }
+    }
     if (file.type.startsWith("video/")) {
       try {
         const base = getApiUrl();
@@ -221,6 +236,56 @@ function newProject() {
   render();
 }
 
+async function handleAccount() {
+  if (!firebaseReady) {
+    alert("إعدادات Firebase لم تُضف بعد. أكمل apps/web/src/firebase-config.js أولاً.");
+    return;
+  }
+  if (state.user) {
+    if (confirm("هل تريد تسجيل الخروج؟")) { await logout(); state.user = null; render(); }
+    return;
+  }
+  const email = prompt("البريد الإلكتروني لحساب Cap sut");
+  if (!email) return;
+  const password = prompt("كلمة المرور (8 أحرف على الأقل)");
+  if (!password) return;
+  const create = confirm("هل هذا حساب جديد؟\nموافق = إنشاء حساب، إلغاء = تسجيل الدخول");
+  try { await authenticate(email.trim(), password, create); }
+  catch (error) { alert("تعذر تسجيل الدخول: " + error.message); }
+}
+
+async function cloudSaveProject() {
+  if (!firebaseReady) return alert("إعدادات Firebase غير مكتملة.");
+  if (!state.user) return alert("سجّل الدخول أولاً من زر الحساب.");
+  try {
+    for (const asset of state.project.assets) {
+      const file = state.assetFiles.get(asset.id);
+      if (!asset.storage_uri && file) asset.storage_uri = await uploadUserAsset(file, asset.id);
+    }
+    const id = await saveCloudProject(state.project);
+    state.project.project.id = id;
+    alert("تم حفظ المشروع سحابياً في Firebase.");
+  } catch (error) { alert("تعذر الحفظ السحابي: " + error.message); }
+}
+
+async function cloudOpenProject() {
+  if (!firebaseReady || !state.user) return alert("سجّل الدخول أولاً بعد إعداد Firebase.");
+  try {
+    const projects = await listCloudProjects();
+    if (!projects.length) return alert("لا توجد مشاريع سحابية في هذا الحساب.");
+    const menu = projects.map((item, index) => (index + 1) + ". " + (item.title || item.id)).join("\n");
+    const choice = Number(prompt("اختر رقم المشروع لفتحه:\n" + menu));
+    if (!Number.isInteger(choice) || choice < 1 || choice > projects.length) return;
+    const selected = projects[choice - 1].project;
+    if (!selected || selected.schema_version !== "0.1.0") throw new Error("صيغة المشروع غير مدعومة");
+    state.project = selected;
+    for (const asset of state.project.assets) asset.uri = asset.storage_uri || asset.server_uri || "";
+    state.assetFiles.clear();
+    state.selectedClip = null;
+    render();
+  } catch (error) { alert("تعذر فتح المشروع: " + error.message); }
+}
+
 function saveProject() {
   const payload = JSON.stringify(state.project, null, 2);
   const a = document.createElement("a");
@@ -272,4 +337,5 @@ window.addEventListener("capsut:import-generated-video", event => {
   importFile(file);
 });
 
+observeUser(user => { state.user = user; render(); });
 render();
