@@ -1,0 +1,11 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Secure-by-default. Media access rules will be added with the
+    // authenticated project ownership model and upload constraints.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
