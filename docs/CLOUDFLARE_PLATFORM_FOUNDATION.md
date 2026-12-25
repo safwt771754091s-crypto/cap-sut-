@@ -1,6 +1,8 @@
-# Cap sut — Cloudflare Platform Foundation
+# Cap sut — Legacy Cloudflare Platform Foundation
 
-Status: architecture decision and implementation contract. This document does not claim that Cloudflare resources have been provisioned or deployed.
+> **Superseded:** This document records an earlier architecture proposal. The current direction selects Firebase Authentication, Cloud Firestore, and Firebase Storage. Do not provision or deploy the Cloudflare D1/R2/Workers resources described below for the current Cap sut build.
+
+Status: historical reference only; superseded by the Firebase backend decision.
 
 ## Accepted product direction
 
