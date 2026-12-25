@@ -2,8 +2,19 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Secure-by-default. Add narrowly scoped, ownership-checked rules
-    // only after the application's collection schema and auth model are verified.
+    match /users/{userId}/projects/{projectId} {
+      allow get, list: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(["title", "schema_version", "project", "updated_at"])
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 200
+        && request.resource.data.schema_version == "0.1.0"
+        && request.resource.data.project is map
+        && request.resource.data.updated_at is timestamp;
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
