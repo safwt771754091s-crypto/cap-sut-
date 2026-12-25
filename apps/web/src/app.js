@@ -146,21 +146,6 @@ async function importFile(file) {
       try { asset.storage_uri = await uploadUserAsset(file, id); }
       catch (error) { uploadError = "رفع Firebase: " + error.message; }
     }
-    if (file.type.startsWith("video/")) {
-      try {
-        const base = getApiUrl();
-        const form = new FormData();
-        form.append("media", file, file.name);
-        const response = await fetch(base + "/v1/assets", { method: "POST", body: form });
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error || "فشل رفع الوسائط");
-        asset.server_uri = body.uri;
-        asset.uri = url;
-        asset.mime_type = body.mime_type || asset.mime_type;
-      } catch (error) {
-        uploadError = error.message;
-      }
-    }
     clip.source_out_seconds = asset.duration_seconds;
     clip.timeline_duration = asset.duration_seconds;
     state.project.timeline.duration_seconds += asset.duration_seconds;
