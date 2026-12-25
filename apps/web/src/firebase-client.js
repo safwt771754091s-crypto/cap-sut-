@@ -52,7 +52,7 @@ export async function uploadUserAsset(file, assetId, onProgress = () => {}) {
       onProgress(snapshot.totalBytes ? snapshot.bytesTransferred / snapshot.totalBytes : 0);
     }, reject, resolve);
   });
-  return getDownloadURL(task.snapshot.ref);
+  return objectRef.fullPath;
 }
 
 export async function saveCloudProject(project) {
@@ -63,7 +63,7 @@ export async function saveCloudProject(project) {
   cleanProject.project.id = projectId;
   cleanProject.assets = cleanProject.assets.map(asset => ({
     ...asset,
-    uri: asset.storage_uri || asset.server_uri || null
+    uri: asset.server_uri || null
   }));
   const projectRef = doc(db, "users", user.uid, "projects", projectId);
   await setDoc(projectRef, {
