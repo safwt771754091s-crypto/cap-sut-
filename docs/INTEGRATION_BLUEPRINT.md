@@ -52,7 +52,7 @@ Persist timestamps, provider/model/version, prompt metadata, seed when supported
 
 ## Non-goals and safeguards
 - No blind merge of unrelated repositories.
-- No Firebase dependency.
+- Firebase is the selected managed backend for Authentication, Firestore project metadata, and Storage media objects. The Firebase web client is configured separately from AI inference and render compute.
 - No paid Golpo dependency.
 - No secrets, API keys, or model weights committed to Git.
 - No promise of unlimited free video generation: open-source code does not provide free GPU compute.
