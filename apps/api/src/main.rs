@@ -17,6 +17,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
+use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
 use tower_http::cors::CorsLayer;
 
 #[derive(Clone)]
@@ -25,7 +26,7 @@ struct AppState {
     output_dir: PathBuf,
     asset_dir: PathBuf,
     ai_runtime: AiRuntime,
-    ai_api_token: Option<String>,
+    firebase_project_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -88,11 +89,8 @@ async fn main() {
     tokio::fs::create_dir_all(&asset_dir).await.expect("create asset dir");
 
     let ai_runtime = AiRuntime::from_env().expect("invalid AI runtime configuration");
-    let ai_api_token = std::env::var("CAPSUT_AI_API_TOKEN").ok().filter(|token| !token.trim().is_empty());
-    if ai_api_token.as_ref().is_some_and(|token| token.len() < 32) {
-        panic!("CAPSUT_AI_API_TOKEN must contain at least 32 characters");
-    }
-    let state = Arc::new(AppState { ffmpeg_bin, output_dir, asset_dir, ai_runtime, ai_api_token });
+    let firebase_project_id = std::env::var("FIREBASE_PROJECT_ID").ok().filter(|value| !value.trim().is_empty());
+    let state = Arc::new(AppState { ffmpeg_bin, output_dir, asset_dir, ai_runtime, firebase_project_id });
     let allowed_origins = parse_allowed_origins(std::env::var("CAPSUT_CORS_ALLOWED_ORIGINS").ok().as_deref())
         .expect("CAPSUT_CORS_ALLOWED_ORIGINS must contain valid exact origins");
 
@@ -123,26 +121,43 @@ async fn main() {
     axum::serve(listener, app).await.expect("serve API");
 }
 
-fn authorize_ai_generation(headers: &HeaderMap, expected: Option<&str>) -> Result<(), (StatusCode, String)> {
-    let expected = expected.ok_or_else(|| (
+#[derive(Debug, serde::Deserialize)]
+struct FirebaseClaims { sub: String, aud: String, iss: String }
+
+async fn authorize_firebase_user(headers: &HeaderMap, state: &AppState) -> Result<String, (StatusCode, String)> {
+    let project_id = state.firebase_project_id.as_deref().ok_or_else(|| (
         StatusCode::SERVICE_UNAVAILABLE,
-        "AI generation is locked until a private server-side token is configured.".to_string(),
+        "Firebase server verification is not configured (FIREBASE_PROJECT_ID).".to_string(),
     ))?;
-    let supplied = headers.get(AUTHORIZATION)
+    let token = headers.get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .ok_or_else(|| (StatusCode::UNAUTHORIZED, "A valid Bearer token is required.".to_string()))?;
-    if !constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
-        return Err((StatusCode::UNAUTHORIZED, "A valid Bearer token is required.".to_string()));
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| (StatusCode::UNAUTHORIZED, "A Firebase ID token is required.".to_string()))?;
+    let header = decode_header(token)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "Invalid Firebase ID token.".to_string()))?;
+    if header.alg != Algorithm::RS256 {
+        return Err((StatusCode::UNAUTHORIZED, "Invalid Firebase ID token algorithm.".to_string()));
     }
-    Ok(())
-}
-
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
+    let kid = header.kid.ok_or_else(|| (StatusCode::UNAUTHORIZED, "Invalid Firebase signing key.".to_string()))?;
+    let jwks: JwkSet = reqwest::get("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com")
+        .await.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "Firebase signing keys are unavailable.".to_string()))?
+        .error_for_status().map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "Firebase signing keys are unavailable.".to_string()))?
+        .json().await.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "Firebase signing keys are invalid.".to_string()))?;
+    let jwk = jwks.find(&kid).ok_or_else(|| (StatusCode::UNAUTHORIZED, "Unknown Firebase signing key.".to_string()))?;
+    let key = DecodingKey::from_jwk(jwk).map_err(|_| (StatusCode::UNAUTHORIZED, "Invalid Firebase signing key.".to_string()))?;
+    let mut validation = Validation::new(Algorithm::RS256);
+    validation.set_audience(&[project_id]);
+    validation.set_issuer(&[format!("https://securetoken.google.com/{project_id}")]);
+    let claims = decode::<FirebaseClaims>(token, &key, &validation)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "Firebase ID token verification failed.".to_string()))?.claims;
+    if claims.sub.is_empty() || claims.sub.len() > 128
+        || !claims.sub.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+        || claims.aud != project_id
+        || claims.iss != format!("https://securetoken.google.com/{project_id}") {
+        return Err((StatusCode::UNAUTHORIZED, "Firebase ID token claims are invalid.".to_string()));
     }
-    left.iter().zip(right).fold(0_u8, |difference, (a, b)| difference | (a ^ b)) == 0
+    Ok(claims.sub)
 }
 
 fn parse_allowed_origins(raw: Option<&str>) -> Result<Vec<HeaderValue>, String> {
@@ -199,9 +214,8 @@ async fn create_ai_image(
     headers: HeaderMap,
     Json(request): Json<TextToImageRequest>,
 ) -> Result<(StatusCode, Json<AiGenerationResponse>), (StatusCode, Json<ErrorResponse>)> {
-    if let Err((status, error)) = authorize_ai_generation(&headers, state.ai_api_token.as_deref()) {
-        return Err((status, Json(ErrorResponse { ok: false, error })));
-    }
+    authorize_firebase_user(&headers, &state).await
+        .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
 
     match state.ai_runtime.submit_text_to_image(&request).await {
         Ok(job_id) => Ok((StatusCode::ACCEPTED, Json(AiGenerationResponse {
@@ -220,7 +234,7 @@ async fn get_ai_job(
     Path(job_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<AiJobStatus>, (StatusCode, Json<ErrorResponse>)> {
-    authorize_ai_generation(&headers, state.ai_api_token.as_deref())
+    authorize_firebase_user(&headers, &state).await
         .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
     state.ai_runtime.job_status(&job_id).await
         .map(Json)
@@ -264,8 +278,11 @@ fn runtime_error_response(error: RuntimeError) -> (StatusCode, Json<ErrorRespons
 
 async fn upload_asset(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     mut multipart: Multipart,
 ) -> Result<Json<AssetResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let user_id = authorize_firebase_user(&headers, &state).await
+        .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
     let field = multipart.next_field().await
         .map_err(|e| api_error(e.to_string()))?
         .ok_or_else(|| api_error("missing multipart file"))?;
@@ -284,7 +301,12 @@ async fn upload_asset(
         .and_then(|v| v.to_str())
         .filter(|v| !v.is_empty())
         .unwrap_or("bin");
-    let path = state.asset_dir.join(format!("{asset_id}.{extension}"));
+    if !mime_type.starts_with("video/") && !mime_type.starts_with("audio/") && !mime_type.starts_with("image/") {
+        return Err(api_error("unsupported media type"));
+    }
+    let user_asset_dir = state.asset_dir.join(&user_id);
+    tokio::fs::create_dir_all(&user_asset_dir).await.map_err(|e| api_error(e.to_string()))?;
+    let path = user_asset_dir.join(format!("{asset_id}.{extension}"));
 
     tokio::fs::write(&path, &bytes)
         .await
@@ -302,12 +324,25 @@ async fn upload_asset(
 
 async fn create_render(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(envelope): Json<RenderEnvelope>,
 ) -> Result<(StatusCode, Json<RenderResponse>), (StatusCode, Json<ErrorResponse>)> {
+    let user_id = authorize_firebase_user(&headers, &state).await
+        .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
+    let user_asset_dir = state.asset_dir.join(&user_id);
+    for asset in &envelope.project.assets {
+        let local_path = asset.uri.strip_prefix("file://").map(PathBuf::from)
+            .ok_or_else(|| api_error("render assets must be uploaded to this account first"))?;
+        if !local_path.starts_with(&user_asset_dir) || !local_path.is_file() {
+            return Err((StatusCode::FORBIDDEN, Json(ErrorResponse { ok: false, error: "asset does not belong to the authenticated user".into() })));
+        }
+    }
     let job_id = format!("render-{}", unique_suffix());
     let format = envelope.format.unwrap_or_else(|| "mp4".to_string());
     let request = RenderRequest { job_id: job_id.clone(), project: envelope.project, format };
-    let output = state.output_dir.join(format!("{job_id}.mp4"));
+    let user_output_dir = state.output_dir.join(&user_id);
+    tokio::fs::create_dir_all(&user_output_dir).await.map_err(|e| api_error(e.to_string()))?;
+    let output = user_output_dir.join(format!("{job_id}.mp4"));
 
     let plan = build_render_plan(&request, &state.ffmpeg_bin, &output)
         .map_err(|e| api_error(e.to_string()))?;
@@ -328,15 +363,17 @@ async fn create_render(
 
 async fn download_render(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(job_id): Path<String>,
 ) -> Result<Response, StatusCode> {
+    let user_id = authorize_firebase_user(&headers, &state).await.map_err(|(status, _)| status)?;
     if !job_id.starts_with("render-")
         || !job_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let path = state.output_dir.join(format!("{job_id}.mp4"));
+    let path = state.output_dir.join(user_id).join(format!("{job_id}.mp4"));
     let bytes = tokio::fs::read(&path).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             StatusCode::NOT_FOUND
