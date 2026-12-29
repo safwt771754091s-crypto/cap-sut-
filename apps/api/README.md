@@ -1,71 +1,52 @@
 # Cap sut API
 
-The API is the HTTP entry point to the shared Cap sut rendering engine.
+The Rust API is the authenticated media-ingest and FFmpeg-rendering boundary for Cap sut. It verifies Firebase ID tokens on protected routes and isolates uploaded assets and render outputs by Firebase UID.
+
+## Authentication and configuration
+
+Set these server environment variables before exposing the API:
+
+- `FIREBASE_PROJECT_ID` — exact Firebase project ID. If missing, protected endpoints return HTTP 503.
+- `CAPSUT_CORS_ALLOWED_ORIGINS` — comma-separated exact browser origins (scheme + host + optional port, no path). Never use `*`.
+- `CAPSUT_ASSET_DIR` — durable writable directory for uploaded source media. Defaults to the operating system temporary directory.
+- `CAPSUT_OUTPUT_DIR` — durable writable directory for rendered MP4 files. Defaults to the operating system temporary directory.
+- `CAPSUT_API_PORT` — default `8080`.
+- `CAPSUT_FFMPEG` — FFmpeg executable name/path; default `ffmpeg`.
+
+The browser Firebase configuration is in `apps/web/src/firebase-config.js`. It contains public Firebase web-app identifiers, not service-account secrets. Enable Email/Password authentication in Firebase Console. Apply the repository's `firestore.rules` and `storage.rules` before using cloud projects or uploads.
+
+The API verifies the Firebase JWT signature using Google's Secure Token JWK endpoint and validates RS256, audience, issuer, expiry, and UID. A Firebase ID token must be sent as `Authorization: Bearer <token>`. CORS is only a browser boundary; it does not replace authentication.
 
 ## Endpoints
 
 ### Health
-`GET /health`
+- `GET /health` — process health; does not prove Firebase or media storage is configured.
 
-### Curated model registry
-The reviewed candidate list lives in `docs/ai-models/registry.json`. Its initial SDXL Base 1.0 entry is marked `review_required`, `diffusers_pipeline`, and `comfyui_checkpoint_ready: false`. It is a research candidate only: the upstream model card lists CreativeML Open RAIL++-M, but Cap sut does not treat that as blanket permission or assume the upstream files are a ComfyUI checkpoint. No model is downloaded or enabled automatically.
-
-### Runtime and model inventory
+### AI runtime and model inventory
 - `GET /v1/ai/runtime/health` — reports whether the configured ComfyUI runtime is reachable.
-- `GET /v1/ai/models` — lists installed ComfyUI checkpoints, the configured selection, and whether explicit model-license approval has been recorded. It never downloads or installs a model.
+- `GET /v1/ai/models` — lists installed ComfyUI checkpoints and the current license-review gate.
+- `POST /v1/ai/images` — submits a text-to-image job; requires a verified Firebase ID token.
+- `GET /v1/ai/jobs/{job_id}` — checks job status; requires the same Firebase user who submitted it.
+- `GET /v1/ai/jobs/{job_id}/images/{index}` — downloads an image; requires the same Firebase user who submitted it.
 
-Generation requires all of the following: a reachable ComfyUI runtime, a checkpoint installed in ComfyUI, an exact `CAPSUT_COMFYUI_CHECKPOINT` selection, `CAPSUT_MODEL_LICENSE_APPROVED=true` after the owner has reviewed the model's actual license and source, and the private server-side Bearer token. The license flag is an owner attestation, not an automatic legal opinion.
+Generation remains disabled unless a reachable ComfyUI runtime, installed selected checkpoint, and explicit owner license-review approval are present. A successful submission means **queued**, not generated. AI job ownership is currently held in API process memory; it is not restart-safe and is not production-ready until moved to durable storage.
 
-### Text-to-image job submission
-`POST /v1/ai/images`
+### Media upload
+- `POST /v1/assets` — multipart upload; requires a verified Firebase ID token. Files are written under `CAPSUT_ASSET_DIR/<firebase-uid>/`.
 
-Request:
-```json
-{
-  "prompt": "A cinematic landscape at sunrise",
-  "negative_prompt": "blurry, low quality",
-  "width": 512,
-  "height": 512,
-  "seed": 42
-}
-```
+### Render and download
+- `POST /v1/renders` — validates the project and renders MP4 with FFmpeg; requires a verified Firebase ID token. Every referenced source asset must already exist under that same user's asset directory.
+- `GET /v1/renders/{job_id}/download` — downloads the MP4 only from the authenticated user's output directory.
 
-The API builds a server-owned, fixed ComfyUI workflow; callers cannot submit arbitrary node graphs. It validates prompt length and dimensions, checks the configured checkpoint against ComfyUI's installed checkpoint list, and submits to ComfyUI's `/prompt` queue. A successful response means **queued**, not generated.
+## Important deployment limitations
 
-Required private server configuration:
-- `CAPSUT_AI_API_TOKEN` — Bearer token, at least 32 characters. Never put it in browser code.
-- `CAPSUT_COMFYUI_CHECKPOINT` — exact installed checkpoint filename.
-- `CAPSUT_MODEL_LICENSE_APPROVED=true` — explicit owner attestation after checking the model card, license text, provenance, and any additional restrictions. Leave unset until review is complete.
+- The checked-in Firebase web configuration is intentionally blank. A real Firebase project must be configured by the owner; do not commit private service-account credentials.
+- The API's default asset and output directories are temporary. Production must explicitly mount durable private storage and set `CAPSUT_ASSET_DIR` and `CAPSUT_OUTPUT_DIR`.
+- Upload and render requests currently run synchronously. There is no durable render queue, cancellation, or restart recovery.
+- Upload request body limit is 512 MiB. This is a transport ceiling, not a complete media safety policy; production still needs file-signature, duration, pixel-count, decompression, and resource-limit validation.
+- AI job ownership is in memory and needs durable persistence before production AI activation.
+- No paid inference fallback is available. If a genuinely free, approved runtime is unavailable, generation must remain unavailable rather than faking output or billing users.
 
-The endpoint remains locked when the server token or approved checkpoint is not configured. The standard checkpoint/KSampler workflow is intended for compatible SD/SDXL-style checkpoints; other model families need separately reviewed workflow templates. No paid fallback is available.
+## Local verification
 
-### AI job status and image retrieval
-- `GET /v1/ai/jobs/{job_id}` — authenticated ComfyUI queue/history status and generated image metadata.
-- `GET /v1/ai/jobs/{job_id}/images/{index}` — authenticated image download. Only ComfyUI output images with safe filenames and supported image MIME types are served; each response is limited to 20 MiB.
-
-Both routes require the same server-side Bearer token. The API reads job state from ComfyUI history/queue; the job ID returned by `POST /v1/ai/images` is the ComfyUI prompt ID.
-
-### Render
-`POST /v1/renders`
-
-Request:
-```json
-{
-  "project": { "...": "canonical Cap sut Project JSON" },
-  "format": "mp4"
-}
-```
-
-The API validates the canonical project, creates the same `RenderPlan` used by the CLI, executes FFmpeg, and returns the generated MP4 artifact.
-
-## Configuration
-
-- `CAPSUT_API_PORT` — default `8080`
-- `CAPSUT_FFMPEG` — default `ffmpeg`
-- `CAPSUT_OUTPUT_DIR` — default system temp directory `capsut-renders`
-
-The initial API is synchronous by design. A persistent asynchronous job queue and status store will be added after the core render contract is stable.
-
-- `CAPSUT_CORS_ALLOWED_ORIGINS` — comma-separated exact origins (scheme + host + optional port, no path). Defaults to the Cap sut GitHub Pages origin plus localhost development origins. Set this explicitly for each deployed frontend; do not use `*`.
-
-The API now limits browser CORS to configured origins and allows only GET/POST methods and Content-Type/Authorization request headers. CORS is a browser boundary, not authentication: it does not protect the API from direct non-browser clients and does not replace user authentication or asset ownership checks.
+Run `cargo test --workspace` from the repository root. The CI workflow also checks that unauthenticated upload, render-download, and AI-generation requests are rejected.
