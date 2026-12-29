@@ -91,11 +91,15 @@ pub fn build_render_plan_with_watermark(
 ) -> Result<RenderPlan, String> {
     validate_render_request(request)?;
     watermark.validate()?;
-    let mut clips: Vec<_> = request.project.timeline.tracks.iter()
+    let mut video_clips: Vec<_> = request.project.timeline.tracks.iter()
         .filter(|track| track.kind == "video")
         .flat_map(|track| &track.clips)
         .collect();
-    clips.sort_by(|left, right| left.timeline_start_seconds.total_cmp(&right.timeline_start_seconds));
+    video_clips.sort_by(|left, right| left.timeline_start_seconds.total_cmp(&right.timeline_start_seconds));
+    let audio_clips: Vec<_> = request.project.timeline.tracks.iter()
+        .filter(|track| track.kind == "audio")
+        .flat_map(|track| &track.clips)
+        .collect();
     let output = output.into();
     if output.as_os_str().is_empty() { return Err("output is required".into()); }
     let fps = format!("{}/{}", request.project.project.frame_rate.numerator, request.project.project.frame_rate.denominator);
@@ -104,47 +108,80 @@ pub fn build_render_plan_with_watermark(
     let font_path = std::env::var_os("CAPSUT_WATERMARK_FONT")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_WATERMARK_FONT));
-    let mut args = vec![
-        "-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(),
-    ];
-    for clip in &clips {
+    let mut args = vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into()];
+    for clip in &video_clips {
         let asset = request.project.assets.iter().find(|asset| asset.id == clip.asset_id)
             .ok_or_else(|| format!("missing asset {}", clip.asset_id))?;
         let input = local_media_path(&asset.uri).map_err(|_| "only local/file media is supported".to_string())?;
-        args.extend([
-            "-ss".into(), clip.source_in_seconds.to_string(),
-            "-t".into(), (clip.source_out_seconds - clip.source_in_seconds).to_string(),
-            "-i".into(), input.to_string_lossy().into_owned(),
-        ]);
+        args.extend(["-ss".into(), clip.source_in_seconds.to_string(), "-t".into(),
+            (clip.source_out_seconds - clip.source_in_seconds).to_string(),
+            "-i".into(), input.to_string_lossy().into_owned()]);
     }
-    let filter = build_video_filter(width, height, &font_path, watermark);
-    if clips.len() == 1 {
-        args.extend([
-            "-map".into(), "0:v:0".into(), "-map".into(), "0:a:0?".into(),
-            "-vf".into(), filter,
-            "-r".into(), fps,
-            "-c:v".into(), "libx264".into(), "-pix_fmt".into(), "yuv420p".into(),
-            "-c:a".into(), "aac".into(), "-movflags".into(), "+faststart".into(),
-            output.to_string_lossy().into_owned(),
-        ]);
+    let video_input_count = video_clips.len();
+    for clip in &audio_clips {
+        let asset = request.project.assets.iter().find(|asset| asset.id == clip.asset_id)
+            .ok_or_else(|| format!("missing asset {}", clip.asset_id))?;
+        if !asset.mime_type.starts_with("audio/") {
+            return Err(format!("audio track clip {} must reference an audio asset", clip.id));
+        }
+        let input = local_media_path(&asset.uri).map_err(|_| "only local/file media is supported".to_string())?;
+        args.extend(["-ss".into(), clip.source_in_seconds.to_string(), "-t".into(),
+            (clip.source_out_seconds - clip.source_in_seconds).to_string(),
+            "-i".into(), input.to_string_lossy().into_owned()]);
+    }
+
+    let video_filter = build_video_filter(width, height, &font_path, watermark);
+    let mut filters = Vec::new();
+    if video_clips.len() == 1 {
+        if audio_clips.is_empty() {
+            args.extend([
+                "-map".into(), "0:v:0".into(), "-map".into(), "0:a:0?".into(),
+                "-vf".into(), video_filter, "-r".into(), fps,
+                "-c:v".into(), "libx264".into(), "-pix_fmt".into(), "yuv420p".into(),
+                "-c:a".into(), "aac".into(), "-movflags".into(), "+faststart".into(),
+                output.to_string_lossy().into_owned(),
+            ]);
+            return Ok(RenderPlan { executable: ffmpeg_bin.into(), args, output });
+        }
+        filters.push(format!("[0:v:0]{video_filter},fps={fps}[outv]"));
     } else {
-        let mut filters = Vec::new();
-        for index in 0..clips.len() {
+        for index in 0..video_clips.len() {
             filters.push(format!(
                 "[{index}:v:0]scale={width}:{height}:force_original_aspect_ratio=decrease,pad=width={width}:height={height}:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1,fps={fps},setpts=PTS-STARTPTS[v{index}]"
             ));
         }
-        let inputs = (0..clips.len()).map(|index| format!("[v{index}]")).collect::<String>();
-        filters.push(format!("{inputs}concat=n={}:v=1:a=0,{}[outv]", clips.len(), filter));
-        args.extend([
-            "-filter_complex".into(), filters.join(";"),
-            "-map".into(), "[outv]".into(),
-            "-an".into(),
-            "-c:v".into(), "libx264".into(), "-pix_fmt".into(), "yuv420p".into(),
-            "-movflags".into(), "+faststart".into(),
-            output.to_string_lossy().into_owned(),
-        ]);
+        let inputs = (0..video_clips.len()).map(|index| format!("[v{index}]")).collect::<String>();
+        filters.push(format!("{inputs}concat=n={}:v=1:a=0,{video_filter}[outv]", video_clips.len()));
     }
+
+    if !audio_clips.is_empty() {
+        let mut audio_labels = Vec::new();
+        for (offset, clip) in audio_clips.iter().enumerate() {
+            let input_index = video_input_count + offset;
+            let delay_ms = (clip.timeline_start_seconds * 1000.0).round() as u64;
+            let label = format!("aud{offset}");
+            filters.push(format!(
+                "[{input_index}:a:0]asetpts=PTS-STARTPTS,adelay={delay_ms}|{delay_ms}[{label}]"
+            ));
+            audio_labels.push(format!("[{label}]"));
+        }
+        let mix_inputs = audio_labels.concat();
+        filters.push(format!(
+            "{mix_inputs}amix=inputs={}:duration=longest:normalize=0,atrim=duration={}[outa]",
+            audio_clips.len(), request.project.timeline.duration_seconds
+        ));
+    }
+
+    args.extend(["-filter_complex".into(), filters.join(";"), "-map".into(), "[outv]".into()]);
+    if audio_clips.is_empty() {
+        args.push("-an".into());
+    } else {
+        args.extend(["-map".into(), "[outa]".into(), "-c:a".into(), "aac".into()]);
+    }
+    args.extend([
+        "-r".into(), fps, "-c:v".into(), "libx264".into(), "-pix_fmt".into(), "yuv420p".into(),
+        "-movflags".into(), "+faststart".into(), output.to_string_lossy().into_owned(),
+    ]);
     Ok(RenderPlan { executable: ffmpeg_bin.into(), args, output })
 }
 
