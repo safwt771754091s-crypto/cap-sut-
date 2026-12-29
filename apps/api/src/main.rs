@@ -13,7 +13,8 @@ use capsut_render::{build_render_plan, execute_render, RenderRequest};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path as FsPath, PathBuf},
-    sync::Arc,
+    collections::HashMap,
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
@@ -27,6 +28,7 @@ struct AppState {
     asset_dir: PathBuf,
     ai_runtime: AiRuntime,
     firebase_project_id: Option<String>,
+    ai_job_owners: Arc<Mutex<HashMap<String, String>>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,7 +92,10 @@ async fn main() {
 
     let ai_runtime = AiRuntime::from_env().expect("invalid AI runtime configuration");
     let firebase_project_id = std::env::var("FIREBASE_PROJECT_ID").ok().filter(|value| !value.trim().is_empty());
-    let state = Arc::new(AppState { ffmpeg_bin, output_dir, asset_dir, ai_runtime, firebase_project_id });
+    let state = Arc::new(AppState {
+        ffmpeg_bin, output_dir, asset_dir, ai_runtime, firebase_project_id,
+        ai_job_owners: Arc::new(Mutex::new(HashMap::new())),
+    });
     let allowed_origins = parse_allowed_origins(std::env::var("CAPSUT_CORS_ALLOWED_ORIGINS").ok().as_deref())
         .expect("CAPSUT_CORS_ALLOWED_ORIGINS must contain valid exact origins");
 
@@ -160,6 +165,16 @@ async fn authorize_firebase_user(headers: &HeaderMap, state: &AppState) -> Resul
     Ok(claims.sub)
 }
 
+fn authorize_ai_job_owner(state: &AppState, job_id: &str, user_id: &str) -> Result<(), (StatusCode, String)> {
+    let owners = state.ai_job_owners.lock()
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "AI job ownership registry is unavailable.".to_string()))?;
+    match owners.get(job_id) {
+        Some(owner) if owner == user_id => Ok(()),
+        Some(_) => Err((StatusCode::FORBIDDEN, "AI job belongs to another user.".to_string())),
+        None => Err((StatusCode::NOT_FOUND, "AI job was not found for this user session.".to_string())),
+    }
+}
+
 fn parse_allowed_origins(raw: Option<&str>) -> Result<Vec<HeaderValue>, String> {
     const DEFAULT_ORIGINS: &[&str] = &[
         "https://safwt771754091s-crypto.github.io",
@@ -214,16 +229,21 @@ async fn create_ai_image(
     headers: HeaderMap,
     Json(request): Json<TextToImageRequest>,
 ) -> Result<(StatusCode, Json<AiGenerationResponse>), (StatusCode, Json<ErrorResponse>)> {
-    authorize_firebase_user(&headers, &state).await
+    let user_id = authorize_firebase_user(&headers, &state).await
         .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
 
     match state.ai_runtime.submit_text_to_image(&request).await {
-        Ok(job_id) => Ok((StatusCode::ACCEPTED, Json(AiGenerationResponse {
+        Ok(job_id) => {
+            state.ai_job_owners.lock().map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse {
+                ok: false, error: "AI job ownership registry is unavailable.".into(),
+            })))?.insert(job_id.clone(), user_id);
+            Ok((StatusCode::ACCEPTED, Json(AiGenerationResponse {
             ok: true,
             job_id,
             status: "queued",
             message: "The image generation workflow was accepted by the local ComfyUI runtime.",
-        }))),
+        })))
+        },
         Err(error) => Err(runtime_error_response(error)),
     }
 }
@@ -234,7 +254,9 @@ async fn get_ai_job(
     Path(job_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<AiJobStatus>, (StatusCode, Json<ErrorResponse>)> {
-    authorize_firebase_user(&headers, &state).await
+    let user_id = authorize_firebase_user(&headers, &state).await
+        .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
+    authorize_ai_job_owner(&state, &job_id, &user_id)
         .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
     state.ai_runtime.job_status(&job_id).await
         .map(Json)
@@ -246,7 +268,9 @@ async fn download_ai_image(
     Path((job_id, index)): Path<(String, usize)>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ErrorResponse>)> {
-    authorize_firebase_user(&headers, &state).await
+    let user_id = authorize_firebase_user(&headers, &state).await
+        .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
+    authorize_ai_job_owner(&state, &job_id, &user_id)
         .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
     let (bytes, mime_type) = state.ai_runtime.download_image(&job_id, index).await
         .map_err(runtime_error_response)?;
