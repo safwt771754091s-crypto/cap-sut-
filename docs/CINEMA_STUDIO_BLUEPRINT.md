@@ -57,7 +57,7 @@ Each generated asset should preserve:
 - The browser obtains Firebase ID tokens and sends them as Bearer credentials for API uploads, render requests, and authenticated downloads. Assets restored from Firebase Storage are re-uploaded to the render API before export.
 - The old Cloudflare/Workers AI creation panel is no longer loaded by the editor, and the cinema branch CI no longer builds the legacy Worker. Legacy Worker source remains in the repository pending a complete reference and deletion audit.
 - These source changes do not establish a live Firebase deployment. The checked-in Firebase web configuration is still blank, and the API requires the deployment environment variable `FIREBASE_PROJECT_ID`. A real Firebase project, deployed API, matching CORS origin, and authenticated end-to-end upload/render test are still required.
-- AI job authentication is present, but per-user ownership mapping for AI job IDs still needs implementation before enabling a shared AI runtime.
+- AI generation job creation records the authenticated UID, and status/image retrieval checks that ownership. The ownership registry is currently in process memory; jobs cannot be recovered after an API restart. Durable job ownership and job-state persistence are still required before production AI activation.
 
 ## Delivery phases and acceptance gates
 
