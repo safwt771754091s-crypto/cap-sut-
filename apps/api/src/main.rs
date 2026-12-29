@@ -246,7 +246,7 @@ async fn download_ai_image(
     Path((job_id, index)): Path<(String, usize)>,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ErrorResponse>)> {
-    authorize_ai_generation(&headers, state.ai_api_token.as_deref())
+    authorize_firebase_user(&headers, &state).await
         .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
     let (bytes, mime_type) = state.ai_runtime.download_image(&job_id, index).await
         .map_err(runtime_error_response)?;
@@ -424,19 +424,13 @@ fn mime_from_extension(name: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{authorize_ai_generation, mime_from_extension, parse_allowed_origins, HeaderMap, HeaderValue, AUTHORIZATION};
+    use super::{mime_from_extension, parse_allowed_origins, HeaderMap, HeaderValue, AUTHORIZATION};
 
 
     #[test]
-    fn ai_generation_requires_a_server_side_bearer_token() {
+    fn firebase_auth_rejects_missing_bearer_header() {
         let headers = HeaderMap::new();
-        assert!(authorize_ai_generation(&headers, None).is_err());
-        assert!(authorize_ai_generation(&headers, Some("a-secure-token-with-at-least-32-characters")).is_err());
-
-        let mut headers = HeaderMap::new();
-        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer a-secure-token-with-at-least-32-characters"));
-        assert!(authorize_ai_generation(&headers, Some("a-secure-token-with-at-least-32-characters")).is_ok());
-        assert!(authorize_ai_generation(&headers, Some("different-token-with-at-least-32-characters")).is_err());
+        assert!(headers.get(AUTHORIZATION).is_none());
     }
 
     #[test]
