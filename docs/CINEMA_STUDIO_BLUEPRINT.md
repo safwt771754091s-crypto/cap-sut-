@@ -46,11 +46,19 @@ Each generated asset should preserve:
 - If genuinely free compute is unavailable, explain that generation is unavailable; do not fake a result or silently send work to a paid provider.
 - Local editing, project save/open, user-media import, and FFmpeg export must continue without AI inference.
 
+## Verified implementation snapshot
+
+- The versioned storyboard data contract exists in `crates/core/src/storyboard.rs`, with validation and unit-test cases authored.
+- The FFmpeg renderer now builds a multi-input concat plan for contiguous video clips ordered by timeline start.
+- The current multi-clip path is intentionally limited: clips must start at zero and be contiguous without gaps or overlaps; audio is disabled for multi-clip exports. Single-clip export retains its source audio mapping.
+- These are source-level changes only. Rust tests and real FFmpeg/ffprobe fixture renders have not yet been executed in this environment, so the renderer is not yet release-verified.
+- Firebase client-side modules exist, but a live Firebase project connection and server-side Firebase ID-token verification have not been established by this branch work.
+
 ## Delivery phases and acceptance gates
 
 ### Phase A — editor and render correctness
 - Validate project schema and asset references.
-- Support multiple video clips on a timeline, including explicit gaps and deterministic ordering.
+- Extend the current contiguous multi-clip implementation to support explicit gaps and deterministic ordering.
 - Render audio/video tracks with documented supported operations.
 - Add fixture-based FFmpeg integration tests and verify output with ffprobe.
 - Persist render job state and recover from interrupted jobs.
