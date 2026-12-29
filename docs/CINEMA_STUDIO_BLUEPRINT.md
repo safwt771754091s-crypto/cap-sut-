@@ -28,6 +28,13 @@ Each generated asset should preserve:
 - dimensions, duration, frame rate, and codec where applicable;
 - creation time and source/reference asset identifiers.
 
+## Application backend boundary
+
+- Firebase Authentication is the user identity provider; Firestore stores project and job metadata; Firebase Storage stores user media and generated assets, subject to verified project configuration and security rules.
+- The Rust API is the private orchestration and rendering service. It must verify Firebase ID tokens server-side and enforce ownership before reading or writing any project, asset, or job.
+- Do not introduce Cloudflare D1, R2, Workers AI, or a Cloudflare edge worker as a new dependency for this architecture. Existing legacy Cloudflare code is not proof of a live or approved production dependency and must be assessed before removal.
+- Never put Firebase Admin credentials or other service-account secrets in the browser or repository.
+
 ## Model and runtime governance
 
 - ComfyUI is the initial adapter target, not a user-facing product dependency.
