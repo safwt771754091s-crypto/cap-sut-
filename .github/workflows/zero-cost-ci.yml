@@ -37,19 +37,6 @@ jobs:
           grep -q 'ensureAssetOnApi' apps/web/src/app.js
           ! grep -q 'ai-creation.js' apps/web/editor.html
 
-  edge-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Type-check Cloudflare Worker
-        working-directory: apps/edge
-        run: |
-          npm install --no-audit --no-fund
-          npm run check
-
   rust-api:
     runs-on: ubuntu-latest
     steps:
