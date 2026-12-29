@@ -49,8 +49,8 @@ Each generated asset should preserve:
 ## Verified implementation snapshot
 
 - The versioned storyboard data contract exists in `crates/core/src/storyboard.rs`, with validation and unit-test cases authored.
-- The FFmpeg renderer now builds a multi-input concat plan for contiguous video clips ordered by timeline start.
-- The current multi-clip path is intentionally limited: clips must start at zero and be contiguous without gaps or overlaps; audio is disabled for multi-clip exports. Single-clip export retains its source audio mapping.
+- The FFmpeg renderer builds a multi-input concat plan for contiguous video clips ordered by timeline start, and mixes explicit audio-track clips at their timeline offsets.
+- Current render limits: video clips must start at zero and be contiguous without gaps or overlaps; audio clips must remain within the declared timeline and reference audio assets. When explicit audio tracks are present, their mix is used; embedded source-video audio is not yet mixed into that output. Multi-video exports without explicit audio tracks remain video-only.
 - These are source-level changes only. Rust tests and real FFmpeg/ffprobe fixture renders have not yet been executed in this environment, so the renderer is not yet release-verified.
 - Firebase client-side modules exist, but a live Firebase project connection and server-side Firebase ID-token verification have not been established by this branch work.
 
@@ -59,7 +59,7 @@ Each generated asset should preserve:
 ### Phase A — editor and render correctness
 - Validate project schema and asset references.
 - Extend the current contiguous multi-clip implementation to support explicit gaps and deterministic ordering.
-- Render audio/video tracks with documented supported operations.
+- Mix embedded source-video audio with editable audio tracks, and add gain, fade, and per-track controls.
 - Add fixture-based FFmpeg integration tests and verify output with ffprobe.
 - Persist render job state and recover from interrupted jobs.
 
