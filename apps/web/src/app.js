@@ -150,16 +150,7 @@ async function importFile(file) {
       }
       try {
         const token = await getFirebaseIdToken();
-        const form = new FormData();
-        form.append("file", file, file.name);
-        const response = await fetch(getApiUrl() + "/v1/assets", {
-          method: "POST",
-          headers: { Authorization: "Bearer " + token },
-          body: form
-        });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || "فشل رفع الوسيط إلى خادم الاستوديو");
-        asset.server_uri = payload.uri;
+        await uploadAssetToApi(asset, file, token);
       } catch (error) {
         uploadError = [uploadError, "رفع خادم الاستوديو: " + error.message].filter(Boolean).join("؛ ");
       }
@@ -173,6 +164,33 @@ async function importFile(file) {
     if (uploadError) alert("أُدرج الفيديو في المخطط الزمني ويمكنك معاينته وتعديله محليًا، لكن خادم التصيير لم يستقبل نسخة منه: " + uploadError + ". اربط خادم التصيير قبل تصدير MP4.");
   };
   probe.load();
+}
+
+async function uploadAssetToApi(asset, file, token) {
+  const form = new FormData();
+  form.append("file", file, file.name || asset.name || "asset");
+  const response = await fetch(getApiUrl() + "/v1/assets", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token },
+    body: form
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || "فشل رفع الوسيط إلى خادم الاستوديو");
+  asset.server_uri = payload.uri;
+  return asset.server_uri;
+}
+
+async function ensureAssetOnApi(asset, token) {
+  if (asset.server_uri) return asset.server_uri;
+  let file = state.assetFiles.get(asset.id);
+  if (!file) {
+    if (!asset.uri || !/^https:\/\//.test(asset.uri)) throw new Error("الوسيط غير متاح لإعادة رفعه: " + (asset.name || asset.id));
+    const response = await fetch(asset.uri);
+    if (!response.ok) throw new Error("تعذر استرجاع الوسيط المحفوظ: " + (asset.name || asset.id));
+    const blob = await response.blob();
+    file = new File([blob], asset.name || (asset.id + ".bin"), { type: asset.mime_type || blob.type || "application/octet-stream" });
+  }
+  return uploadAssetToApi(asset, file, token);
 }
 
 function getApiUrl() {
@@ -315,11 +333,9 @@ function openProject() {
 async function exportProject() {
   const base = getApiUrl();
   const token = await getFirebaseIdToken();
+  for (const asset of state.project.assets) await ensureAssetOnApi(asset, token);
   const renderProject = structuredClone(state.project);
-  for (const asset of renderProject.assets) {
-    if (!asset.server_uri) throw new Error("يجب رفع كل وسيط إلى خادم الاستوديو بعد تسجيل الدخول قبل تصدير MP4: " + (asset.name || asset.id));
-    asset.uri = asset.server_uri;
-  }
+  for (const asset of renderProject.assets) asset.uri = asset.server_uri;
   const response = await fetch(base + "/v1/renders", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
