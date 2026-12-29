@@ -252,9 +252,22 @@ mod tests {
         let req = RenderRequest { job_id: "j1".into(), project: project(), format: "webm".into() };
         assert!(validate_render_request(&req).is_err());
     }
-    #[test] fn multiple_video_clips_are_rejected_by_initial_renderer() {
+    #[test] fn contiguous_video_clips_build_a_multi_input_concat_plan() {
         let mut p = project();
+        p.timeline.duration_seconds = 4.0;
         p.timeline.tracks[0].clips.push(Clip { id: "c2".into(), asset_id: "a1".into(), timeline_start_seconds: 3.0, source_in_seconds: 5.0, source_out_seconds: 6.0 });
+        let req = RenderRequest { job_id: "j1".into(), project: p, format: "mp4".into() };
+        assert!(validate_render_request(&req).is_ok());
+        let plan = build_render_plan(&req, "ffmpeg", "/tmp/out.mp4").unwrap();
+        assert_eq!(plan.args.iter().filter(|arg| *arg == "-i").count(), 2);
+        let filter = plan.args.iter().position(|arg| arg == "-filter_complex").map(|i| plan.args[i + 1].as_str()).unwrap();
+        assert!(filter.contains("concat=n=2:v=1:a=0"));
+        assert!(plan.args.contains(&"-an".into()));
+    }
+
+    #[test] fn multi_clip_renderer_rejects_timeline_gaps() {
+        let mut p = project();
+        p.timeline.tracks[0].clips.push(Clip { id: "c2".into(), asset_id: "a1".into(), timeline_start_seconds: 4.0, source_in_seconds: 5.0, source_out_seconds: 6.0 });
         let req = RenderRequest { job_id: "j1".into(), project: p, format: "mp4".into() };
         assert!(validate_render_request(&req).is_err());
     }
