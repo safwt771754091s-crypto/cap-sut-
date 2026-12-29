@@ -1,4 +1,4 @@
-import { firebaseReady, observeUser, authenticate, logout, uploadUserAsset, resolveUserAsset, saveCloudProject, listCloudProjects } from "./firebase-client.js";
+import { firebaseReady, observeUser, authenticate, logout, uploadUserAsset, resolveUserAsset, saveCloudProject, listCloudProjects, getFirebaseIdToken } from "./firebase-client.js";
 
 const state = {
   user: null,
@@ -11,7 +11,7 @@ const state = {
   },
   selectedTrack: null,
   selectedClip: null,
-  apiUrl: localStorage.getItem("capsut.apiUrl") || "http://localhost:8080"
+  apiUrl: localStorage.getItem("capsut.apiUrl") || window.CAPSUT_API_URL || ""
 };
 
 const app = document.querySelector("#app");
@@ -143,8 +143,26 @@ async function importFile(file) {
     asset.duration_seconds = Number.isFinite(probe.duration) ? probe.duration : 0;
     let uploadError = null;
     if (state.user) {
-      try { asset.storage_path = await uploadUserAsset(file, id); }
-      catch (error) { uploadError = "رفع Firebase: " + error.message; }
+      try {
+        asset.storage_path = await uploadUserAsset(file, id);
+      } catch (error) {
+        uploadError = "رفع Firebase: " + error.message;
+      }
+      try {
+        const token = await getFirebaseIdToken();
+        const form = new FormData();
+        form.append("file", file, file.name);
+        const response = await fetch(getApiUrl() + "/v1/assets", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token },
+          body: form
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "فشل رفع الوسيط إلى خادم الاستوديو");
+        asset.server_uri = payload.uri;
+      } catch (error) {
+        uploadError = [uploadError, "رفع خادم الاستوديو: " + error.message].filter(Boolean).join("؛ ");
+      }
     }
     clip.source_out_seconds = asset.duration_seconds;
     clip.timeline_duration = asset.duration_seconds;
@@ -158,11 +176,13 @@ async function importFile(file) {
 }
 
 function getApiUrl() {
-  const value = window.prompt("رابط واجهة Cap sut البرمجية", state.apiUrl);
-  if (!value) throw new Error("رابط الواجهة البرمجية مطلوب");
-  state.apiUrl = value.replace(/\/$/, "");
-  localStorage.setItem("capsut.apiUrl", state.apiUrl);
-  return state.apiUrl;
+  if (!state.apiUrl) {
+    const value = window.prompt("أدخل رابط خادم Cap sut API مرة واحدة");
+    if (!value) throw new Error("رابط الواجهة البرمجية مطلوب");
+    state.apiUrl = value.trim();
+    localStorage.setItem("capsut.apiUrl", state.apiUrl);
+  }
+  return state.apiUrl.replace(/\/$/, "");
 }
 
 function updateClip(key,value) {
@@ -294,23 +314,29 @@ function openProject() {
 
 async function exportProject() {
   const base = getApiUrl();
+  const token = await getFirebaseIdToken();
   const renderProject = structuredClone(state.project);
   for (const asset of renderProject.assets) {
-    if (asset.server_uri) asset.uri = asset.server_uri;
+    if (!asset.server_uri) throw new Error("يجب رفع كل وسيط إلى خادم الاستوديو بعد تسجيل الدخول قبل تصدير MP4: " + (asset.name || asset.id));
+    asset.uri = asset.server_uri;
   }
-  const response = await fetch(base + "/v1/renders", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project:renderProject,format:"mp4"})});
+  const response = await fetch(base + "/v1/renders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify({ project: renderProject, format: "mp4" })
+  });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || "فشل تصيير الفيديو");
   const downloadUrl = base + "/v1/renders/" + encodeURIComponent(body.job_id) + "/download";
+  const download = await fetch(downloadUrl, { headers: { Authorization: "Bearer " + token } });
+  if (!download.ok) throw new Error("تعذر تنزيل ملف الرندر المحمي.");
+  const blobUrl = URL.createObjectURL(await download.blob());
   const link = document.createElement("a");
-  link.href = downloadUrl;
+  link.href = blobUrl;
   link.download = body.job_id + ".mp4";
-  link.textContent = "تنزيل فيديو MP4 الناتج";
-  link.target = "_blank";
-  link.style.display = "inline-block";
-  link.style.margin = "12px";
   link.click();
-  alert("اكتمل التصيير. بدأ تنزيل ملف MP4.");
+  URL.revokeObjectURL(blobUrl);
+  alert("اكتمل التصيير وبدأ تنزيل MP4.");
 }
 
 window.addEventListener("capsut:import-generated-video", event => {
