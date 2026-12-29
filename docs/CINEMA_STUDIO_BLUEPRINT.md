@@ -52,7 +52,12 @@ Each generated asset should preserve:
 - The FFmpeg renderer builds a multi-input concat plan for contiguous video clips ordered by timeline start, and mixes explicit audio-track clips at their timeline offsets.
 - Current render limits: video clips must start at zero and be contiguous without gaps or overlaps; audio clips must remain within the declared timeline and reference audio assets. When explicit audio tracks are present, their mix is used; embedded source-video audio is not yet mixed into that output. Multi-video exports without explicit audio tracks remain video-only.
 - These are source-level changes only. Rust tests and real FFmpeg/ffprobe fixture renders have not yet been executed in this environment, so the renderer is not yet release-verified.
-- Firebase client-side modules exist, but a live Firebase project connection and server-side Firebase ID-token verification have not been established by this branch work.
+- The Rust API now verifies Firebase ID tokens server-side using Google's Secure Token JWK set, enforcing RS256 signature, project audience, issuer, expiration, and a constrained UID.
+- Media upload, render creation, and render download require a verified Firebase identity. Uploaded assets and rendered MP4 files are stored in per-UID directories; render requests reject asset paths outside the authenticated user's directory.
+- The browser obtains Firebase ID tokens and sends them as Bearer credentials for API uploads, render requests, and authenticated downloads. Assets restored from Firebase Storage are re-uploaded to the render API before export.
+- The old Cloudflare/Workers AI creation panel is no longer loaded by the editor, and the cinema branch CI no longer builds the legacy Worker. Legacy Worker source remains in the repository pending a complete reference and deletion audit.
+- These source changes do not establish a live Firebase deployment. The checked-in Firebase web configuration is still blank, and the API requires the deployment environment variable `FIREBASE_PROJECT_ID`. A real Firebase project, deployed API, matching CORS origin, and authenticated end-to-end upload/render test are still required.
+- AI job authentication is present, but per-user ownership mapping for AI job IDs still needs implementation before enabling a shared AI runtime.
 
 ## Delivery phases and acceptance gates
 
