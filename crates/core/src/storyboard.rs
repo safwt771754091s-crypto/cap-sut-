@@ -92,6 +92,7 @@ pub enum SoundCueKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum StoryboardValidationError {
     EmptyField(&'static str),
+    UnsupportedSchemaVersion(String),
     DuplicateId(String),
     NoScenes,
     NoShots(String),
@@ -104,7 +105,7 @@ impl Storyboard {
     pub fn validate(&self) -> Result<(), Vec<StoryboardValidationError>> {
         let mut errors = Vec::new();
         if self.schema_version != "capsut.storyboard.v1" {
-            errors.push(StoryboardValidationError::EmptyField("supported schema_version"));
+            errors.push(StoryboardValidationError::UnsupportedSchemaVersion(self.schema_version.clone()));
         }
         if self.id.trim().is_empty() {
             errors.push(StoryboardValidationError::EmptyField("storyboard id"));
