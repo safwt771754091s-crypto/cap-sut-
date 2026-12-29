@@ -327,6 +327,7 @@ mod tests {
 
     #[test] fn audio_track_is_mixed_at_its_timeline_position() {
         let mut p = project();
+        p.timeline.duration_seconds = 4.0;
         p.assets.push(AssetRef { id: "music1".into(), uri: "file:///tmp/music.wav".into(), mime_type: "audio/wav".into(), duration_seconds: Some(20.0) });
         p.timeline.tracks.push(Track { id: "a1".into(), kind: "audio".into(), clips: vec![
             Clip { id: "music-clip".into(), asset_id: "music1".into(), timeline_start_seconds: 1.5, source_in_seconds: 2.0, source_out_seconds: 4.0 }
