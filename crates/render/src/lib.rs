@@ -177,7 +177,7 @@ pub fn build_render_plan_with_watermark(
             let delay_ms = (clip.timeline_start_seconds * 1000.0).round() as u64;
             let label = format!("aud{offset}");
             filters.push(format!(
-                "[{input_index}:a:0]asetpts=PTS-STARTPTS,adelay={delay_ms}|{delay_ms}[{label}]"
+                "[{input_index}:a:0]asetpts=PTS-STARTPTS,adelay={delay_ms}:all=1[{label}]"
             ));
             audio_labels.push(format!("[{label}]"));
         }
@@ -335,7 +335,7 @@ mod tests {
         let req = RenderRequest { job_id: "j1".into(), project: p, format: "mp4".into() };
         let plan = build_render_plan(&req, "ffmpeg", "/tmp/out.mp4").unwrap();
         let filter = plan.args.iter().position(|arg| arg == "-filter_complex").map(|i| plan.args[i + 1].as_str()).unwrap();
-        assert!(filter.contains("adelay=1500|1500"));
+        assert!(filter.contains("adelay=1500:all=1"));
         assert!(filter.contains("amix=inputs=1"));
         assert!(plan.args.windows(2).any(|pair| pair[0] == "-map" && pair[1] == "[outa]"));
     }
