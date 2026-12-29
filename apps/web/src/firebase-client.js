@@ -9,9 +9,7 @@ import {
 import {
   getStorage, ref, uploadBytesResumable, getDownloadURL
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-storage.js";
-import { firebaseConfig } from "./firebase-config.js";
-
-import { firebaseConfigReady, firebaseMissingFields } from "./firebase-config.js";
+import { firebaseConfig, firebaseConfigReady, firebaseMissingFields } from "./firebase-config.js";
 export const firebaseReady = firebaseConfigReady;
 export const firebaseSetupStatus = Object.freeze({
   ready: firebaseReady,
