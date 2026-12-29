@@ -82,3 +82,9 @@ export async function listCloudProjects() {
   const snapshot = await getDocs(query(projectsRef, orderBy("updated_at", "desc")));
   return snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
 }
+
+export async function getFirebaseIdToken(forceRefresh = false) {
+  const user = auth?.currentUser;
+  if (!user) throw new Error("سجّل الدخول أولاً");
+  return user.getIdToken(forceRefresh);
+}
