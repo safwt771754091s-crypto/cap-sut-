@@ -27,17 +27,15 @@ jobs:
         run: |
           npm run check
           npm run build
-      - name: Verify authenticated image-only AI studio and no paid video fallback
+      - name: Verify Firebase-authenticated private media and render paths
         run: |
-          grep -q '/v1/auth/' apps/web/src/ai-creation.js
-          grep -q '/v1/generate/image' apps/web/src/ai-creation.js
-          grep -q 'credentials:"include"' apps/web/src/ai-creation.js
-          ! grep -Eq 'FAL_KEY|GOLPO_API_KEY|CAPSUT_GENERATION_TOKEN|fal\\.run|/v1/generate/video' apps/web/src/ai-creation.js
-          grep -q 'WORKERS_AI_ENABLED !== "true"' apps/edge/src/index.ts
-          grep -q 'WORKERS_AI_ENABLED = "false"' apps/edge/wrangler.toml
-          ! grep -Eq 'FAL_KEY|FAL_VIDEO_MODEL|fal\\.run|/v1/generate/video|video_generation_jobs' apps/edge/src/index.ts
-          grep -q 'currentUser(request, env)' apps/edge/src/index.ts
-          grep -q 'Text-to-video generation (disabled)' apps/edge/README.md
+          grep -q 'authorize_firebase_user' apps/api/src/main.rs
+          grep -q 'FIREBASE_PROJECT_ID' apps/api/src/main.rs
+          grep -q 'getFirebaseIdToken' apps/web/src/firebase-client.js
+          grep -q 'Authorization: "Bearer " + token' apps/web/src/app.js
+          grep -q 'uploadAssetToApi' apps/web/src/app.js
+          grep -q 'ensureAssetOnApi' apps/web/src/app.js
+          ! grep -q 'ai-creation.js' apps/web/editor.html
 
   edge-check:
     runs-on: ubuntu-latest
@@ -63,6 +61,7 @@ jobs:
         env:
           CAPSUT_API_PORT: "8787"
           CAPSUT_AI_RUNTIME: disabled
+          FIREBASE_PROJECT_ID: capsut-ci-test
         run: |
           cargo run -p capsut-api > /tmp/capsut-api.log 2>&1 &
           echo $! > /tmp/capsut-api.pid
@@ -75,9 +74,13 @@ jobs:
           python3 -c 'import json; d=json.load(open("/tmp/capsut-ai-health.json")); assert d["runtime"] == "none"; assert d["status"] == "disabled"; assert d["available"] is False; print("Disabled runtime health validated")'
           curl -fsS http://127.0.0.1:8787/v1/ai/models > /tmp/capsut-ai-models.json
           python3 -c 'import json; d=json.load(open("/tmp/capsut-ai-models.json")); assert d["runtime"] == "none"; assert d["runtime_status"] == "disabled"; assert d["installed_checkpoints"] == []; assert d["generation_enabled"] is False; assert d["license_review_approved"] is False; print("Disabled model catalog and license gate validated")'
-          code="$(curl -sS -o /tmp/capsut-ai-locked.json -w '%{http_code}' -X POST http://127.0.0.1:8787/v1/ai/images -H 'Content-Type: application/json' --data '{"prompt":"A test image"}')"
-          test "$code" = "503"
-          python3 -c 'import json; d=json.load(open("/tmp/capsut-ai-locked.json")); assert d["ok"] is False; assert "locked" in d["error"]; print("AI generation locked without server token")'
+          code="$(curl -sS -o /tmp/capsut-ai-unauthorized.json -w '%{http_code}' -X POST http://127.0.0.1:8787/v1/ai/images -H 'Content-Type: application/json' --data '{"prompt":"A test image"}')"
+          test "$code" = "401"
+          python3 -c 'import json; d=json.load(open("/tmp/capsut-ai-unauthorized.json")); assert d["ok"] is False; assert "Firebase ID token" in d["error"]; print("Unauthenticated AI request rejected")'
+          code="$(curl -sS -o /tmp/capsut-upload-unauthorized.json -w '%{http_code}' -X POST http://127.0.0.1:8787/v1/assets -F 'file=@/etc/hosts')"
+          test "$code" = "401"
+          code="$(curl -sS -o /tmp/capsut-download-unauthorized.json -w '%{http_code}' http://127.0.0.1:8787/v1/renders/render-ci/download)"
+          test "$code" = "401"
           kill "$(cat /tmp/capsut-api.pid)" || true
           CAPSUT_API_PORT=8788 CAPSUT_AI_RUNTIME=comfyui COMFYUI_BASE_URL=http://127.0.0.1:1 cargo run -p capsut-api > /tmp/capsut-api-offline.log 2>&1 &
           echo $! > /tmp/capsut-api-offline.pid
