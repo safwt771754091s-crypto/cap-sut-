@@ -51,6 +51,10 @@ pub fn validate_render_request(request: &RenderRequest) -> Result<(), String> {
     request.project.validate().map_err(|errors| format!("invalid project: {errors:?}"))?;
     if request.job_id.is_empty() { return Err("job_id is required".into()); }
     if request.format != "mp4" { return Err("only mp4 is supported by the initial renderer".into()); }
+    if !request.project.timeline.duration_seconds.is_finite()
+        || request.project.timeline.duration_seconds <= 0.0 {
+        return Err("timeline duration must be finite and greater than zero".into());
+    }
     let mut clips: Vec<_> = request.project.timeline.tracks.iter()
         .filter(|track| track.kind == "video")
         .flat_map(|track| &track.clips)
@@ -64,10 +68,26 @@ pub fn validate_render_request(request: &RenderRequest) -> Result<(), String> {
         if !clip.timeline_start_seconds.is_finite()
             || !clip.source_in_seconds.is_finite()
             || !clip.source_out_seconds.is_finite()
+            || clip.timeline_start_seconds < 0.0
+            || clip.source_in_seconds < 0.0
+            || clip.source_out_seconds <= clip.source_in_seconds
             || (clip.timeline_start_seconds - expected_start).abs() > 0.001 {
-            return Err("initial multi-clip renderer requires finite, contiguous, non-overlapping video clips starting at zero".into());
+            return Err("initial multi-clip renderer requires valid, finite, contiguous, non-overlapping video clips starting at zero".into());
+        }
+        let asset = request.project.assets.iter().find(|asset| asset.id == clip.asset_id)
+            .ok_or_else(|| format!("missing asset {}", clip.asset_id))?;
+        if !asset.mime_type.starts_with("video/") {
+            return Err(format!("video track clip {} must reference a video asset", clip.id));
+        }
+        if let Some(duration) = asset.duration_seconds {
+            if !duration.is_finite() || duration < 0.0 || clip.source_out_seconds > duration + 0.001 {
+                return Err(format!("video clip {} exceeds its source asset duration", clip.id));
+            }
         }
         expected_start += clip.source_out_seconds - clip.source_in_seconds;
+    }
+    if (expected_start - request.project.timeline.duration_seconds).abs() > 0.001 {
+        return Err("video clips must cover the complete timeline duration".into());
     }
     for track in request.project.timeline.tracks.iter().filter(|track| track.kind == "audio") {
         for clip in &track.clips {
@@ -82,6 +102,17 @@ pub fn validate_render_request(request: &RenderRequest) -> Result<(), String> {
                 || !end.is_finite()
                 || end > request.project.timeline.duration_seconds + 0.001 {
                 return Err(format!("audio clip {} has invalid timing or extends beyond the timeline", clip.id));
+            }
+            let asset = request.project.assets.iter().find(|asset| asset.id == clip.asset_id)
+                .ok_or_else(|| format!("missing asset {}", clip.asset_id))?;
+            if !asset.mime_type.starts_with("audio/") {
+                return Err(format!("audio track clip {} must reference an audio asset", clip.id));
+            }
+            if let Some(source_duration) = asset.duration_seconds {
+                if !source_duration.is_finite() || source_duration < 0.0
+                    || clip.source_out_seconds > source_duration + 0.001 {
+                    return Err(format!("audio clip {} exceeds its source asset duration", clip.id));
+                }
             }
         }
     }
@@ -338,6 +369,28 @@ mod tests {
         assert!(filter.contains("adelay=1500:all=1"));
         assert!(filter.contains("amix=inputs=1"));
         assert!(plan.args.windows(2).any(|pair| pair[0] == "-map" && pair[1] == "[outa]"));
+    }
+
+    #[test] fn video_clips_must_cover_timeline_exactly() {
+        let mut p = project();
+        p.timeline.duration_seconds = 4.0;
+        let req = RenderRequest { job_id: "j1".into(), project: p, format: "mp4".into() };
+        assert!(validate_render_request(&req).is_err());
+    }
+
+    #[test] fn video_clip_cannot_exceed_source_asset_duration() {
+        let mut p = project();
+        p.timeline.tracks[0].clips[0].source_out_seconds = 12.0;
+        p.timeline.duration_seconds = 10.0;
+        let req = RenderRequest { job_id: "j1".into(), project: p, format: "mp4".into() };
+        assert!(validate_render_request(&req).is_err());
+    }
+
+    #[test] fn non_finite_timeline_duration_is_rejected() {
+        let mut p = project();
+        p.timeline.duration_seconds = f64::NAN;
+        let req = RenderRequest { job_id: "j1".into(), project: p, format: "mp4".into() };
+        assert!(validate_render_request(&req).is_err());
     }
 
     #[test] fn audio_clip_beyond_timeline_is_rejected() {
