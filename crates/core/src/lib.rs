@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod schema;
+pub mod storyboard;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RationalFrameRate {
