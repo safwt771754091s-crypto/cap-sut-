@@ -354,10 +354,14 @@ async fn create_render(
     let user_id = authorize_firebase_user(&headers, &state).await
         .map_err(|(status, error)| (status, Json(ErrorResponse { ok: false, error })))?;
     let user_asset_dir = state.asset_dir.join(&user_id);
+    let canonical_user_asset_dir = tokio::fs::canonicalize(&user_asset_dir).await
+        .map_err(|e| api_error(e.to_string()))?;
     for asset in &envelope.project.assets {
         let local_path = asset.uri.strip_prefix("file://").map(PathBuf::from)
             .ok_or_else(|| api_error("render assets must be uploaded to this account first"))?;
-        if !local_path.starts_with(&user_asset_dir) || !local_path.is_file() {
+        let canonical_asset_path = tokio::fs::canonicalize(&local_path).await
+            .map_err(|_| api_error("render asset is missing or inaccessible"))?;
+        if !canonical_asset_path.starts_with(&canonical_user_asset_dir) || !canonical_asset_path.is_file() {
             return Err((StatusCode::FORBIDDEN, Json(ErrorResponse { ok: false, error: "asset does not belong to the authenticated user".into() })));
         }
     }
