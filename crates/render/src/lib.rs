@@ -69,6 +69,22 @@ pub fn validate_render_request(request: &RenderRequest) -> Result<(), String> {
         }
         expected_start += clip.source_out_seconds - clip.source_in_seconds;
     }
+    for track in request.project.timeline.tracks.iter().filter(|track| track.kind == "audio") {
+        for clip in &track.clips {
+            let duration = clip.source_out_seconds - clip.source_in_seconds;
+            let end = clip.timeline_start_seconds + duration;
+            if !clip.timeline_start_seconds.is_finite()
+                || !clip.source_in_seconds.is_finite()
+                || !clip.source_out_seconds.is_finite()
+                || clip.timeline_start_seconds < 0.0
+                || clip.source_in_seconds < 0.0
+                || duration <= 0.0
+                || !end.is_finite()
+                || end > request.project.timeline.duration_seconds + 0.001 {
+                return Err(format!("audio clip {} has invalid timing or extends beyond the timeline", clip.id));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -305,6 +321,30 @@ mod tests {
     #[test] fn multi_clip_renderer_rejects_timeline_gaps() {
         let mut p = project();
         p.timeline.tracks[0].clips.push(Clip { id: "c2".into(), asset_id: "a1".into(), timeline_start_seconds: 4.0, source_in_seconds: 5.0, source_out_seconds: 6.0 });
+        let req = RenderRequest { job_id: "j1".into(), project: p, format: "mp4".into() };
+        assert!(validate_render_request(&req).is_err());
+    }
+
+    #[test] fn audio_track_is_mixed_at_its_timeline_position() {
+        let mut p = project();
+        p.assets.push(AssetRef { id: "music1".into(), uri: "file:///tmp/music.wav".into(), mime_type: "audio/wav".into(), duration_seconds: Some(20.0) });
+        p.timeline.tracks.push(Track { id: "a1".into(), kind: "audio".into(), clips: vec![
+            Clip { id: "music-clip".into(), asset_id: "music1".into(), timeline_start_seconds: 1.5, source_in_seconds: 2.0, source_out_seconds: 4.0 }
+        ]});
+        let req = RenderRequest { job_id: "j1".into(), project: p, format: "mp4".into() };
+        let plan = build_render_plan(&req, "ffmpeg", "/tmp/out.mp4").unwrap();
+        let filter = plan.args.iter().position(|arg| arg == "-filter_complex").map(|i| plan.args[i + 1].as_str()).unwrap();
+        assert!(filter.contains("adelay=1500|1500"));
+        assert!(filter.contains("amix=inputs=1"));
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-map" && pair[1] == "[outa]"));
+    }
+
+    #[test] fn audio_clip_beyond_timeline_is_rejected() {
+        let mut p = project();
+        p.assets.push(AssetRef { id: "music1".into(), uri: "file:///tmp/music.wav".into(), mime_type: "audio/wav".into(), duration_seconds: Some(20.0) });
+        p.timeline.tracks.push(Track { id: "a1".into(), kind: "audio".into(), clips: vec![
+            Clip { id: "music-clip".into(), asset_id: "music1".into(), timeline_start_seconds: 2.5, source_in_seconds: 0.0, source_out_seconds: 2.0 }
+        ]});
         let req = RenderRequest { job_id: "j1".into(), project: p, format: "mp4".into() };
         assert!(validate_render_request(&req).is_err());
     }
