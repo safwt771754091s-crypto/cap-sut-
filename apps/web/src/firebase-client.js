@@ -61,10 +61,10 @@ export async function saveCloudProject(project) {
   const projectId = project.project.id || crypto.randomUUID();
   const cleanProject = structuredClone(project);
   cleanProject.project.id = projectId;
-  cleanProject.assets = cleanProject.assets.map(asset => ({
-    ...asset,
-    uri: asset.server_uri || null
-  }));
+  cleanProject.assets = cleanProject.assets.map(asset => {
+    const { server_uri, ...storedAsset } = asset;
+    return { ...storedAsset, uri: null };
+  });
   const projectRef = doc(db, "users", user.uid, "projects", projectId);
   await setDoc(projectRef, {
     title: cleanProject.project.name || "مشروع بلا عنوان",
