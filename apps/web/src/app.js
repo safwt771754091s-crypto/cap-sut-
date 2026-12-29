@@ -302,7 +302,10 @@ async function cloudOpenProject() {
     const selected = projects[choice - 1].project;
     if (!selected || selected.schema_version !== "0.1.0") throw new Error("صيغة المشروع غير مدعومة");
     state.project = selected;
-    for (const asset of state.project.assets) asset.uri = asset.storage_path ? await resolveUserAsset(asset.storage_path) : (asset.server_uri || "");
+    for (const asset of state.project.assets) {
+      asset.server_uri = null;
+      asset.uri = asset.storage_path ? await resolveUserAsset(asset.storage_path) : "";
+    }
     state.assetFiles.clear();
     state.selectedClip = null;
     render();
