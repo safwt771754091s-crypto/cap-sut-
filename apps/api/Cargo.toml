@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 axum.workspace = true
+jsonwebtoken = "9"
 capsut-core = { path = "../../crates/core" }
 capsut-render = { path = "../../crates/render" }
 serde.workspace = true
