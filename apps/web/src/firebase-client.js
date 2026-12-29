@@ -11,9 +11,12 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-storage.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const required = ["apiKey", "authDomain", "projectId", "storageBucket", "appId"];
-const missing = required.filter(key => !firebaseConfig[key]);
-export const firebaseReady = missing.length === 0;
+import { firebaseConfigReady, firebaseMissingFields } from "./firebase-config.js";
+export const firebaseReady = firebaseConfigReady;
+export const firebaseSetupStatus = Object.freeze({
+  ready: firebaseReady,
+  missingFields: firebaseMissingFields
+});
 
 let app, auth, db, storage;
 if (firebaseReady) {
